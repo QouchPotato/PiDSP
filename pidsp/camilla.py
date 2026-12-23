@@ -312,6 +312,7 @@ def generate_camilla_config(
     devices_by_id: Dict[str, AudioDevice],
     global_bypass: bool = False,
     global_safe_mode: bool = False,
+    use_fx_sink: bool = False,
 ) -> Dict[str, Any]:
     """Generate a full CamillaDSP 4.x config dict with true 7.1 HeSuVi HRIR matrix support."""
     in_dev = devices_by_id.get(chain.input_device_id)
@@ -547,12 +548,17 @@ def generate_camilla_config(
         if global_safe_mode
         else int(chain.chunksize or 512)
     )
+    playback_block = (
+        {"type": "Alsa", "channels": out_ch_count, "device": f"pidsp_fx_{chain.id}"}
+        if (use_fx_sink and not is_bypassed)
+        else _device_block(out_dev, out_ch_count, chain.output_device_id)
+    )
     devices_block: Dict[str, Any] = {
         "samplerate": effective_sr,
         "chunksize": effective_chunksize,
         "enable_rate_adjust": bool(global_safe_mode),
         "capture": _device_block(in_dev, in_ch_count, chain.input_device_id),
-        "playback": _device_block(out_dev, out_ch_count, chain.output_device_id),
+        "playback": playback_block,
     }
     if global_safe_mode:
         devices_block["queuelimit"] = 4
@@ -644,6 +650,7 @@ def sync_chain_to_camilladsp(
     devices_by_id: Dict[str, AudioDevice],
     global_bypass: bool = False,
     global_safe_mode: bool = False,
+    use_fx_sink: bool = False,
 ) -> Dict[str, Any]:
     """Push full updated chain config (PEQ, bypass, HRIR matrix) via native WebSocket."""
     is_bypassed = global_bypass or chain.bypass or not chain.enabled
@@ -653,6 +660,7 @@ def sync_chain_to_camilladsp(
         devices_by_id,
         global_bypass=global_bypass,
         global_safe_mode=global_safe_mode,
+        use_fx_sink=use_fx_sink,
     )
     _persist_chain_yaml(chain.id, full_cfg)
 

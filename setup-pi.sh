@@ -59,6 +59,7 @@ mkdir -p \
   "${DATA_DIR}/profiles" \
   "/etc/pidsp/chains" \
   "/etc/pidsp/env" \
+  "/etc/pidsp/fx" \
   "/etc/pipewire/pipewire.conf.d" \
   "/etc/wireplumber/wireplumber.conf.d" \
   "/etc/dnsmasq.d" \
@@ -183,6 +184,7 @@ install -m 0755 "${APP_DIR}/packaging/scripts/pidsp-doctor.sh" /usr/local/bin/pi
 install -m 0644 "${APP_DIR}/packaging/systemd/pidsp-usb-gadget.service" /etc/systemd/system/pidsp-usb-gadget.service
 install -m 0644 "${APP_DIR}/packaging/systemd/pidsp-pipewire.service" /etc/systemd/system/pidsp-pipewire.service
 install -m 0644 "${APP_DIR}/packaging/systemd/pidsp-wireplumber.service" /etc/systemd/system/pidsp-wireplumber.service
+install -m 0644 "${APP_DIR}/packaging/systemd/pidsp-fx@.service" /etc/systemd/system/pidsp-fx@.service
 install -m 0644 "${APP_DIR}/packaging/systemd/pidsp-camilladsp@.service" /etc/systemd/system/pidsp-camilladsp@.service
 install -m 0644 "${APP_DIR}/packaging/systemd/pidsp-web.service" /etc/systemd/system/pidsp-web.service
 

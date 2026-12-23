@@ -1,0 +1,18 @@
+[Unit]
+Description=PiDSP Live PipeWire FX Rack (%i)
+After=pidsp-pipewire.service pidsp-wireplumber.service
+Wants=pidsp-pipewire.service pidsp-wireplumber.service
+
+[Service]
+Type=simple
+User=pidsp
+Group=audio
+Environment=XDG_RUNTIME_DIR=/run/pidsp-audio
+Environment=LADSPA_PATH=/var/lib/pidsp/plugins/uploaded:/usr/lib/ladspa:/usr/lib/aarch64-linux-gnu/ladspa:/usr/lib/arm-linux-gnueabihf/ladspa:/usr/lib/x86_64-linux-gnu/ladspa
+Environment=LV2_PATH=/var/lib/pidsp/plugins/bundles:/usr/lib/lv2:/usr/lib/aarch64-linux-gnu/lv2:/usr/lib/arm-linux-gnueabihf/lv2:/usr/lib/x86_64-linux-gnu/lv2
+ExecStart=/usr/bin/pipewire -c /etc/pidsp/fx/%i.conf
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

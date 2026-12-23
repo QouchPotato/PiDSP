@@ -18,7 +18,7 @@
   };
 
   let APP = {
-    version: "0.5.0",
+    version: "26.52",
     state: null,
     devices: { inputs: [], outputs: [], simulated: true },
     hrirs: [],
@@ -45,6 +45,14 @@
   let telemetryInFlight = false;
   let peakHold = {};
   let lastMeterSig = "";
+  let fxCatalog = { recommended: [], catalog: [], total: 0, host_arch: "" };
+  let fxExpandedSlots = new Set();
+  let fxSchemaCache = {};
+  let fxParamTimers = {};
+  let fxSearchQuery = "";
+  let volLastCueTs = 0;
+  let volCommitTimer = null;
+  let cueAudioCtx = null;
   let lastHeadroom = { peakDb: 0, netPeakDb: 0, clipping: false, suggestedPreamp: -0.5 };
 
   function $(id) {
@@ -298,6 +306,23 @@
     }
 
     const s = APP.state;
+    const volSlider = $("globalVolSlider");
+    const volLabel = $("globalVolLabel");
+    const muteBtn = $("globalMuteBtn");
+    if (volSlider && volLabel && muteBtn) {
+      const volVal = Number.isFinite(Number(s.global_volume))
+        ? Math.round(Number(s.global_volume))
+        : 40;
+      const muted = !!s.global_muted;
+      volSlider.value = String(volVal);
+      volLabel.textContent = muted ? "MUTE" : `${volVal}%`;
+      volLabel.className = "mono vol-readout" + (
+        muted ? "" : (volVal > 85 ? " vol-high" : (volVal > 70 ? " vol-warn" : ""))
+      );
+      muteBtn.textContent = muted ? "🔇" : "🔊";
+      muteBtn.classList.toggle("muted", muted);
+    }
+
     const sBtn = $("globalSafeModeBtn");
     if (sBtn) {
       sBtn.textContent = `Safe Mode: ${s.global_safe_mode ? "ON" : "OFF"}`;
@@ -783,20 +808,73 @@
       });
     }
 
-    const system = APP.plugin_library?.system || [];
+    // Quick-Add Studio FX bar
+    const quickBar = $("fxQuickBar");
+    if (quickBar) {
+      const rec = fxCatalog.recommended || [];
+      if (!rec.length) {
+        quickBar.innerHTML =
+          '<p class="muted small">No native LV2/LADSPA studio presets found on this host (normal in Windows dev preview).</p>';
+      } else {
+        quickBar.innerHTML = rec
+          .map(
+            (r) => `
+          <div class="fx-quick-card">
+            <div>
+              <div class="fx-slot-title-row">
+                <strong>${escapeHtml(r.name)}</strong>
+                <span class="badge accent">${escapeHtml(r.badge || r.plugin_type)}</span>
+              </div>
+              <p>${escapeHtml(r.desc || "")}</p>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+              <span class="mono small muted">${r.param_count || 0} knobs · ${r.in_count}→${r.out_count}ch</span>
+              <button type="button" class="btn btn-xs btn-primary" data-quick-fx="${escapeHtml(r.uri_or_file)}">+ Add</button>
+            </div>
+          </div>
+        `
+          )
+          .join("");
+        quickBar.querySelectorAll("[data-quick-fx]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const item = rec.find((x) => x.uri_or_file === btn.dataset.quickFx);
+            if (item) attachPluginToChain(item);
+          });
+        });
+      }
+    }
+
+    // Full searchable native LV2/LADSPA catalog
+    const allNative =
+      (fxCatalog.catalog && fxCatalog.catalog.length)
+        ? fxCatalog.catalog
+        : (APP.plugin_library?.system || []);
+    const q = fxSearchQuery.trim().toLowerCase();
+    const filtered = q
+      ? allNative.filter(
+          (pl) =>
+            (pl.name || "").toLowerCase().includes(q) ||
+            (pl.uri_or_file || "").toLowerCase().includes(q) ||
+            (pl.plugin_type || "").toLowerCase().includes(q)
+        )
+      : allNative;
+    const countEl = $("systemPluginsCount");
+    if (countEl) countEl.textContent = String(filtered.length);
+
     const sysBody = $("systemPluginsBody");
-    if (!system.length) {
+    if (!filtered.length) {
       sysBody.innerHTML =
-        '<tr><td colspan="4" class="muted">No system LV2/LADSPA plugins detected (normal on Windows dev preview).</td></tr>';
+        '<tr><td colspan="4" class="muted">No matching native LV2/LADSPA plugins found.</td></tr>';
     } else {
-      sysBody.innerHTML = system
+      sysBody.innerHTML = filtered
+        .slice(0, 120)
         .map(
           (pl) => `
         <tr>
-          <td><strong>${escapeHtml(pl.name)}</strong></td>
+          <td><strong>${escapeHtml(pl.name)}</strong><div class="muted small mono">${escapeHtml(pl.uri_or_file)}</div></td>
           <td><span class="role-badge">${escapeHtml(pl.plugin_type)}</span></td>
-          <td class="mono small">${escapeHtml(pl.uri_or_file)}</td>
-          <td class="align-right"><button type="button" class="btn btn-xs" data-sys-attach="${escapeHtml(pl.id)}">+ Attach</button></td>
+          <td class="mono small">${pl.in_count != null ? `${pl.in_count}→${pl.out_count}ch · ${pl.param_count ?? 0} knobs` : escapeHtml(pl.detail || "—")}</td>
+          <td class="align-right"><button type="button" class="btn btn-xs btn-primary" data-sys-attach="${escapeHtml(pl.id)}">+ Attach</button></td>
         </tr>
       `
         )
@@ -804,11 +882,265 @@
 
       sysBody.querySelectorAll("[data-sys-attach]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          const item = system.find((p) => p.id === btn.dataset.sysAttach);
+          const item = filtered.find((p) => p.id === btn.dataset.sysAttach);
           if (item) attachPluginToChain(item);
         });
       });
     }
+  }
+
+  async function loadPluginCatalog(refresh = false) {
+    try {
+      const data = await api(`/api/plugins/catalog${refresh ? "?refresh=true" : ""}`);
+      fxCatalog = data;
+      if (activeView === "chain") renderAssetsTables(getActiveChain());
+    } catch (_err) {
+      // Non-fatal in dev preview
+    }
+  }
+
+  async function loadSlotSchema(chainId, slotId) {
+    const key = `${chainId}:${slotId}`;
+    try {
+      const data = await api(
+        `/api/chains/${encodeURIComponent(chainId)}/plugins/${encodeURIComponent(slotId)}/schema`
+      );
+      fxSchemaCache[key] = data.schema;
+      return data.schema;
+    } catch (err) {
+      return { hostable: false, reason: err.message, params: [] };
+    }
+  }
+
+  function scheduleParamSend(chainId, slotId, key, val) {
+    const tKey = `${chainId}:${slotId}:${key}`;
+    clearTimeout(fxParamTimers[tKey]);
+    fxParamTimers[tKey] = setTimeout(async () => {
+      try {
+        const res = await api(
+          `/api/chains/${encodeURIComponent(chainId)}/plugins/${encodeURIComponent(slotId)}/params`,
+          { method: "POST", body: JSON.stringify({ params: { [key]: val } }) }
+        );
+        const c = getActiveChain();
+        if (c && c.id === chainId) {
+          const slot = c.plugins.find((p) => p.id === slotId);
+          if (slot) slot.params = res.params || { ...(slot.params || {}), [key]: val };
+        }
+        if (res.live_updated) {
+          setStatus(`Live FX: ${key} = ${Number(val).toFixed(2)}`);
+        }
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }, 45);
+  }
+
+  function renderKnobsDrawerHtml(chainId, slot, schema) {
+    if (!schema || schema._loading) {
+      return `<div class="muted small">Loading adjustable parameters…</div>`;
+    }
+    if (!schema.hostable) {
+      return `<div class="muted small">${escapeHtml(schema.reason || "No adjustable parameters available.")}</div>`;
+    }
+    const params = schema.params || [];
+    if (!params.length) {
+      return `<div class="muted small">This plugin exposes 0 adjustable control ports.</div>`;
+    }
+    const items = params
+      .map((p) => {
+        const val = slot.params && slot.params[p.key] !== undefined ? Number(slot.params[p.key]) : Number(p.value ?? p.default);
+        if (p.is_toggle) {
+          const checked = val >= 0.5 ? "checked" : "";
+          return `
+            <div class="fx-knob-item">
+              <div class="fx-knob-top">
+                <label class="inline-check" style="color:var(--text); font-weight:600;">
+                  <input type="checkbox" data-fx-toggle="${escapeHtml(p.key)}" ${checked} />
+                  <span>${escapeHtml(p.label)}</span>
+                </label>
+                <span class="fx-knob-val mono">${val >= 0.5 ? "ON" : "OFF"}</span>
+              </div>
+            </div>
+          `;
+        }
+        const span = Math.max(1e-4, Number(p.max) - Number(p.min));
+        const step = p.is_integer ? 1 : (span >= 100 ? 0.5 : span >= 10 ? 0.1 : 0.01);
+        const fmt = p.is_integer ? Math.round(val) : (Math.abs(val) >= 100 ? val.toFixed(1) : val.toFixed(2));
+        return `
+          <div class="fx-knob-item">
+            <div class="fx-knob-top">
+              <span class="fx-knob-label" title="${escapeHtml(p.label)}">${escapeHtml(p.label)}</span>
+              <span class="fx-knob-val mono" data-fx-val="${escapeHtml(p.key)}">${fmt}</span>
+            </div>
+            <input type="range" min="${p.min}" max="${p.max}" step="${step}" value="${val}" data-fx-slider="${escapeHtml(p.key)}" data-fx-int="${p.is_integer ? "1" : "0"}" />
+          </div>
+        `;
+      })
+      .join("");
+    return `
+      <div class="fx-knobs-head">
+        <span class="muted small">${escapeHtml(schema.plugin_type.toUpperCase())} · ${schema.in_count}→${schema.out_count}ch · ${params.length} adjustable parameter(s)</span>
+        <button type="button" class="btn btn-xs" data-fx-reset="${escapeHtml(slot.id)}">Reset Defaults</button>
+      </div>
+      <div class="fx-knobs-grid">${items}</div>
+    `;
+  }
+
+  function renderPluginsRack(chain) {
+    const rack = $("pluginsRackList");
+    if (!rack) return;
+    if (!chain.plugins.length) {
+      rack.innerHTML =
+        '<div class="muted" style="padding:10px 2px;">No plugins on this chain yet. Click any plugin in <strong>Quick-Add Studio FX</strong> below (e.g. <strong>ZamCompX2</strong> for ReaComp-style compression) or drop a native LV2/LADSPA plugin.</div>';
+      return;
+    }
+
+    rack.innerHTML = chain.plugins
+      .map((pl, idx) => {
+        const expKey = `${chain.id}:${pl.id}`;
+        const expanded = fxExpandedSlots.has(expKey);
+        const cachedSchema = fxSchemaCache[expKey] || null;
+        const canLiveHost = pl.plugin_type === "lv2" || pl.plugin_type === "ladspa";
+        return `
+          <div class="fx-slot-card ${expanded ? "expanded" : ""}" data-fx-card="${escapeHtml(pl.id)}">
+            <div class="fx-slot-head">
+              <div class="fx-slot-left">
+                <span class="mono muted">${idx + 1}</span>
+                <input type="checkbox" data-pl-toggle="${idx}" ${pl.enabled ? "checked" : ""} />
+                <div class="fx-slot-info">
+                  <div class="fx-slot-title-row">
+                    <strong>${escapeHtml(pl.name)}</strong>
+                    <span class="role-badge">${escapeHtml(pl.plugin_type)}</span>
+                    ${canLiveHost && pl.enabled ? '<span class="badge ok">LIVE</span>' : ""}
+                    ${pl.plugin_type === "vst3" ? '<span class="badge warn">VST3 (not live)</span>' : ""}
+                  </div>
+                  <div class="muted small mono">${escapeHtml(pl.uri_or_file || pl.detail || "—")}</div>
+                </div>
+              </div>
+              <div class="btn-row" style="gap:6px;">
+                <button type="button" class="btn btn-xs ${expanded ? "btn-primary" : ""}" data-pl-expand="${escapeHtml(pl.id)}">${expanded ? "Hide Knobs" : "⚙ Adjust Knobs"}</button>
+                <button type="button" class="btn btn-xs" data-pl-up="${idx}" ${idx === 0 ? "disabled" : ""}>↑</button>
+                <button type="button" class="btn btn-xs" data-pl-down="${idx}" ${idx === chain.plugins.length - 1 ? "disabled" : ""}>↓</button>
+                <button type="button" class="btn btn-xs btn-danger" data-pl-del="${idx}">Del</button>
+              </div>
+            </div>
+            ${expanded ? `<div class="fx-knobs-drawer" data-fx-drawer="${escapeHtml(pl.id)}">${renderKnobsDrawerHtml(chain.id, pl, cachedSchema)}</div>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+
+    rack.querySelectorAll("[data-pl-toggle]").forEach((cb) => {
+      cb.addEventListener("change", () => {
+        const idx = parseInt(cb.dataset.plToggle, 10);
+        const plugins = JSON.parse(JSON.stringify(chain.plugins));
+        plugins[idx].enabled = cb.checked;
+        patchChain(chain.id, { plugins });
+      });
+    });
+    rack.querySelectorAll("[data-pl-up]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = parseInt(btn.dataset.plUp, 10);
+        if (idx <= 0) return;
+        const plugins = JSON.parse(JSON.stringify(chain.plugins));
+        [plugins[idx - 1], plugins[idx]] = [plugins[idx], plugins[idx - 1]];
+        patchChain(chain.id, { plugins });
+      });
+    });
+    rack.querySelectorAll("[data-pl-down]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = parseInt(btn.dataset.plDown, 10);
+        if (idx >= chain.plugins.length - 1) return;
+        const plugins = JSON.parse(JSON.stringify(chain.plugins));
+        [plugins[idx], plugins[idx + 1]] = [plugins[idx + 1], plugins[idx]];
+        patchChain(chain.id, { plugins });
+      });
+    });
+    rack.querySelectorAll("[data-pl-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = parseInt(btn.dataset.plDel, 10);
+        const removed = chain.plugins[idx];
+        if (removed) fxExpandedSlots.delete(`${chain.id}:${removed.id}`);
+        const plugins = chain.plugins.filter((_, i) => i !== idx);
+        patchChain(chain.id, { plugins });
+      });
+    });
+    rack.querySelectorAll("[data-pl-expand]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const slotId = btn.dataset.plExpand;
+        const expKey = `${chain.id}:${slotId}`;
+        if (fxExpandedSlots.has(expKey)) {
+          fxExpandedSlots.delete(expKey);
+          renderPluginsRack(chain);
+          return;
+        }
+        fxExpandedSlots.add(expKey);
+        renderPluginsRack(chain);
+        if (!fxSchemaCache[expKey]) {
+          await loadSlotSchema(chain.id, slotId);
+          const cur = getActiveChain();
+          if (cur && cur.id === chain.id) renderPluginsRack(cur);
+        }
+      });
+    });
+
+    // Auto-fetch schema for any newly expanded slot (e.g. just added via Quick-Add)
+    for (const pl of chain.plugins) {
+      const expKey = `${chain.id}:${pl.id}`;
+      if (fxExpandedSlots.has(expKey) && !fxSchemaCache[expKey]) {
+        fxSchemaCache[expKey] = { _loading: true };
+        loadSlotSchema(chain.id, pl.id).then(() => {
+          const cur = getActiveChain();
+          if (cur && cur.id === chain.id) renderPluginsRack(cur);
+        });
+      }
+    }
+
+    // Bind live knob sliders, toggles & reset buttons inside open drawers
+    rack.querySelectorAll("[data-fx-drawer]").forEach((drawer) => {
+      const slotId = drawer.dataset.fxDrawer;
+      const expKey = `${chain.id}:${slotId}`;
+      drawer.querySelectorAll("[data-fx-slider]").forEach((slider) => {
+        slider.addEventListener("input", () => {
+          const pKey = slider.dataset.fxSlider;
+          const isInt = slider.dataset.fxInt === "1";
+          const val = isInt ? Math.round(parseFloat(slider.value)) : parseFloat(slider.value);
+          const lbl = drawer.querySelector(`[data-fx-val="${CSS.escape(pKey)}"]`);
+          if (lbl) lbl.textContent = isInt ? String(val) : (Math.abs(val) >= 100 ? val.toFixed(1) : val.toFixed(2));
+          scheduleParamSend(chain.id, slotId, pKey, val);
+        });
+      });
+      drawer.querySelectorAll("[data-fx-toggle]").forEach((tog) => {
+        tog.addEventListener("change", () => {
+          const pKey = tog.dataset.fxToggle;
+          const val = tog.checked ? 1.0 : 0.0;
+          const row = tog.closest(".fx-knob-top");
+          const lbl = row?.querySelector(".fx-knob-val");
+          if (lbl) lbl.textContent = tog.checked ? "ON" : "OFF";
+          scheduleParamSend(chain.id, slotId, pKey, val);
+        });
+      });
+      drawer.querySelectorAll("[data-fx-reset]").forEach((rBtn) => {
+        rBtn.addEventListener("click", async () => {
+          const sc = fxSchemaCache[expKey];
+          if (!sc || !sc.params) return;
+          const defaults = {};
+          sc.params.forEach((p) => { defaults[p.key] = p.default; });
+          try {
+            const res = await api(
+              `/api/chains/${encodeURIComponent(chain.id)}/plugins/${encodeURIComponent(slotId)}/params`,
+              { method: "POST", body: JSON.stringify({ params: defaults }) }
+            );
+            const slot = chain.plugins.find((p) => p.id === slotId);
+            if (slot) slot.params = res.params || defaults;
+            renderPluginsRack(chain);
+            showToast("Reset plugin parameters to defaults");
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+      });
+    });
   }
 
   function renderChainView() {
@@ -1036,70 +1368,8 @@
       });
     }
 
-    // Active plugin strip
-    const pBody = $("pluginsTableBody");
-    if (!chain.plugins.length) {
-      pBody.innerHTML =
-        '<tr><td colspan="6" class="muted">No plugin slots on this chain. Attach one from the library below or click "+ Add Custom Slot".</td></tr>';
-    } else {
-      pBody.innerHTML = chain.plugins
-        .map(
-          (pl, idx) => `
-      <tr>
-        <td class="mono muted">${idx + 1}</td>
-        <td><input type="checkbox" data-pl-toggle="${idx}" ${pl.enabled ? "checked" : ""} /></td>
-        <td><strong>${escapeHtml(pl.name)}</strong></td>
-        <td><span class="role-badge">${escapeHtml(pl.plugin_type)}</span></td>
-        <td>
-          <div class="mono small">${escapeHtml(pl.uri_or_file || "—")}</div>
-          <div class="muted small">${escapeHtml(pl.detail || "")}</div>
-        </td>
-        <td class="align-right">
-          <div class="btn-row" style="justify-content:flex-end;">
-            <button type="button" class="btn btn-xs" data-pl-up="${idx}" ${idx === 0 ? "disabled" : ""}>↑</button>
-            <button type="button" class="btn btn-xs" data-pl-down="${idx}" ${idx === chain.plugins.length - 1 ? "disabled" : ""}>↓</button>
-            <button type="button" class="btn btn-xs btn-danger" data-pl-del="${idx}">Del</button>
-          </div>
-        </td>
-      </tr>
-    `
-        )
-        .join("");
-
-      pBody.querySelectorAll("[data-pl-toggle]").forEach((cb) => {
-        cb.addEventListener("change", () => {
-          const idx = parseInt(cb.dataset.plToggle, 10);
-          const plugins = JSON.parse(JSON.stringify(chain.plugins));
-          plugins[idx].enabled = cb.checked;
-          patchChain(chain.id, { plugins });
-        });
-      });
-      pBody.querySelectorAll("[data-pl-up]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const idx = parseInt(btn.dataset.plUp, 10);
-          if (idx <= 0) return;
-          const plugins = JSON.parse(JSON.stringify(chain.plugins));
-          [plugins[idx - 1], plugins[idx]] = [plugins[idx], plugins[idx - 1]];
-          patchChain(chain.id, { plugins });
-        });
-      });
-      pBody.querySelectorAll("[data-pl-down]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const idx = parseInt(btn.dataset.plDown, 10);
-          if (idx >= chain.plugins.length - 1) return;
-          const plugins = JSON.parse(JSON.stringify(chain.plugins));
-          [plugins[idx], plugins[idx + 1]] = [plugins[idx + 1], plugins[idx]];
-          patchChain(chain.id, { plugins });
-        });
-      });
-      pBody.querySelectorAll("[data-pl-del]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const idx = parseInt(btn.dataset.plDel, 10);
-          const plugins = chain.plugins.filter((_, i) => i !== idx);
-          patchChain(chain.id, { plugins });
-        });
-      });
-    }
+    // Active live adjustable plugin FX rack
+    renderPluginsRack(chain);
 
     // Spatial / HRIR dropdown
     const hrirSel = $("chainHrirSelect");
@@ -1364,6 +1634,67 @@
     }
   }
 
+  function playBrowserVolumeCue(volPct) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!cueAudioCtx) cueAudioCtx = new AC();
+      if (cueAudioCtx.state === "suspended") cueAudioCtx.resume();
+      const now = cueAudioCtx.currentTime;
+      const gain = cueAudioCtx.createGain();
+      const peak = Math.max(0.0001, (Math.min(100, Math.max(0, volPct)) / 100) * 0.35);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+      gain.connect(cueAudioCtx.destination);
+
+      const osc1 = cueAudioCtx.createOscillator();
+      osc1.type = "sine";
+      osc1.frequency.setValueAtTime(587.33, now);
+      osc1.connect(gain);
+      osc1.start(now);
+      osc1.stop(now + 0.1);
+    } catch (_err) {
+      // Ignore Web Audio blocks
+    }
+  }
+
+  function updateGlobalVolUiOnly(volVal, muted) {
+    const volLabel = $("globalVolLabel");
+    const muteBtn = $("globalMuteBtn");
+    if (volLabel) {
+      volLabel.textContent = muted ? "MUTE" : `${Math.round(volVal)}%`;
+      volLabel.className = "mono vol-readout" + (
+        muted ? "" : (volVal > 85 ? " vol-high" : (volVal > 70 ? " vol-warn" : ""))
+      );
+    }
+    if (muteBtn) {
+      muteBtn.textContent = muted ? "🔇" : "🔊";
+      muteBtn.classList.toggle("muted", !!muted);
+    }
+  }
+
+  async function sendGlobalVolume({ volume, muted, playCue = true }) {
+    try {
+      const res = await api("/api/global/volume", {
+        method: "POST",
+        body: JSON.stringify({
+          ...(volume !== undefined ? { volume } : {}),
+          ...(muted !== undefined ? { muted } : {}),
+          play_cue: !!playCue,
+        }),
+      });
+      if (res.state) APP.state = res.state;
+      updateGlobalVolUiOnly(res.volume ?? APP.state.global_volume, res.muted ?? APP.state.global_muted);
+      if (playCue && !res.muted && (res.volume ?? 0) > 0 && !res.played_on_host) {
+        playBrowserVolumeCue(res.volume ?? 40);
+      }
+      setStatus(res.muted ? "Global Output Muted" : `Global Volume: ${Math.round(res.volume)}%`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
   async function setUsbMode(mode) {
     try {
       setStatus(`Switching USB to ${mode.toUpperCase()}…`);
@@ -1419,19 +1750,22 @@
   function attachPluginToChain(item) {
     const c = getActiveChain();
     if (!c) return;
+    const slotId = `${item.id}_${Date.now().toString(36).slice(-4)}`;
     const plugins = [
       ...c.plugins,
       {
-        id: `${item.id}_${c.plugins.length + 1}`,
+        id: slotId,
         name: item.name,
         plugin_type: item.plugin_type || "custom",
         uri_or_file: item.uri_or_file || "",
-        detail: item.detail || "",
+        label: item.label || "",
+        detail: item.detail || item.desc || "",
         enabled: true,
         params: {},
       },
     ];
-    showToast(`Attached "${item.name}" to ${c.name}`);
+    fxExpandedSlots.add(`${c.id}:${slotId}`);
+    showToast(`Attached "${item.name}" to ${c.name} — loading live FX rack…`);
     patchChain(c.id, { plugins });
   }
 
@@ -1469,6 +1803,7 @@
       $("pluginUploadName").value = "";
       showToast(`Uploaded plugin "${data.uploaded.name}"`);
       setStatus("Plugin uploaded");
+      await loadPluginCatalog(true);
       renderAssetsTables(getActiveChain());
     } catch (err) {
       showToast(err.message, true);
@@ -1865,6 +2200,10 @@
       if (e.target.files?.[0]) uploadPluginFile(e.target.files[0]);
       e.target.value = "";
     });
+    $("systemPluginSearch").addEventListener("input", (e) => {
+      fxSearchQuery = e.target.value || "";
+      renderAssetsTables(getActiveChain());
+    });
 
     // PEQ graph toolbar
     $("peqRangeToggleBtn").addEventListener("click", () => {
@@ -1930,6 +2269,33 @@
       openModal("pluginModal");
     });
 
+    $("globalVolSlider").addEventListener("input", (e) => {
+      const vol = parseFloat(e.target.value);
+      APP.state.global_volume = vol;
+      if (APP.state.global_muted && vol > 0) APP.state.global_muted = false;
+      updateGlobalVolUiOnly(vol, APP.state.global_muted);
+      const now = Date.now();
+      if (now - volLastCueTs >= 180) {
+        volLastCueTs = now;
+        sendGlobalVolume({ volume: vol, muted: false, playCue: true });
+      }
+    });
+    $("globalVolSlider").addEventListener("change", (e) => {
+      const vol = parseFloat(e.target.value);
+      clearTimeout(volCommitTimer);
+      const shouldCue = Date.now() - volLastCueTs >= 120;
+      if (shouldCue) volLastCueTs = Date.now();
+      volCommitTimer = setTimeout(() => {
+        sendGlobalVolume({ volume: vol, muted: APP.state.global_muted, playCue: shouldCue });
+      }, 20);
+    });
+    $("globalMuteBtn").addEventListener("click", () => {
+      const nextMute = !APP.state.global_muted;
+      sendGlobalVolume({ volume: APP.state.global_volume, muted: nextMute, playCue: false });
+    });
+    $("globalVolCueBtn").addEventListener("click", () => {
+      sendGlobalVolume({ volume: APP.state.global_volume, muted: false, playCue: true });
+    });
     $("globalSafeModeBtn").addEventListener("click", async () => {
       const next = !APP.state.global_safe_mode;
       await patchGlobal({ global_safe_mode: next });
@@ -2193,6 +2559,7 @@
       APP = data;
       setStatus("Ready");
       renderAll();
+      loadPluginCatalog(false);
       startTelemetryPolling();
     } catch (err) {
       setStatus("Failed to load");

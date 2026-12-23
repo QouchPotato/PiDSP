@@ -15,7 +15,7 @@ FilterType = Literal[
     "Bandpass",
     "Notch",
 ]
-PluginType = Literal["ladspa", "lv2", "camilla", "custom"]
+PluginType = Literal["ladspa", "lv2", "vst3", "camilla", "custom"]
 CableDirection = Literal["from_host", "to_host"]
 DeviceKind = Literal["virtual_usb", "hardware"]
 DeviceDirection = Literal["input", "output"]
@@ -37,9 +37,14 @@ class PluginSlot(BaseModel):
     name: str
     plugin_type: PluginType = "ladspa"
     uri_or_file: str = ""
+    label: str = ""
     enabled: bool = True
     detail: str = ""
     params: Dict[str, Any] = Field(default_factory=dict)
+
+
+class PluginParamsUpdate(BaseModel):
+    params: Dict[str, float]
 
 
 class VirtualCable(BaseModel):
@@ -97,6 +102,8 @@ class AppState(BaseModel):
     usb_mode: USBMode = "pc"
     global_bypass: bool = False
     global_safe_mode: bool = False
+    global_volume: float = Field(default=40.0, ge=0.0, le=100.0)
+    global_muted: bool = False
     active_chain_id: str = "desktop_out"
     virtual_cables: List[VirtualCable] = Field(default_factory=list)
     chains: List[DSPChain] = Field(default_factory=list)
@@ -105,7 +112,15 @@ class AppState(BaseModel):
 class GlobalStateUpdate(BaseModel):
     global_bypass: Optional[bool] = None
     global_safe_mode: Optional[bool] = None
+    global_volume: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    global_muted: Optional[bool] = None
     active_chain_id: Optional[str] = None
+
+
+class GlobalVolumeUpdate(BaseModel):
+    volume: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    muted: Optional[bool] = None
+    play_cue: bool = True
 
 
 class VirtualCableCreate(BaseModel):

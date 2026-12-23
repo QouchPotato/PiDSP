@@ -2,7 +2,7 @@
 
 PiDSP turns any **Debian-based SBC** (Raspberry Pi 4 / 5 / Zero 2 W, DietPi, Armbian, Orange Pi, Radxa, Debian Bookworm/Trixie on `arm64`, `armhf`, or `amd64`) into a single-cable composite USB audio DSP bridge. Connect **one USB data cable** to your Windows PC to expose multiple virtual playback and recording endpoints routed through independent **CamillaDSP** chains to your USB DACs and audio interfaces — plus an offline WebUI over the same cable.
 
-## Features (v0.5.0)
+## Features (v26.52)
 - **5 Virtual USB Audio Endpoints Over One Cable** (`UAC2 + CDC-NCM` for PC, `UAC1` for PS5):
   - `PiDSP Desktop` (2ch playback)
   - `PiDSP Discord` (2ch playback)
@@ -11,10 +11,13 @@ PiDSP turns any **Debian-based SBC** (Raspberry Pi 4 / 5 / Zero 2 W, DietPi, Arm
   - `PiDSP Raw Mic` (2ch bypassed microphone)
 - **Multi-Chain Routing Tabs & Live SVG Patchbay**: Create, duplicate, edit, or bypass independent DSP chains per route, manage virtual USB cables, and track the USB gadget endpoint budget. Zero-loopback direct PipeWire routing — multiple chains targeting the same DAC mix automatically in 32-bit float.
 - **Interactive Visual PEQ Graph**: Exact RBJ/CamillaDSP biquad response curves for all 7 filter types (`Peaking`, `Lowshelf`, `Highshelf`, `Highpass`, `Lowpass`, `Bandpass`, `Notch`), draggable nodes, scroll-to-Q, double-click add/reset, headroom/clipping indicator, Auto Preamp, and AutoEQ / EqualizerAPO Import & Export.
-- **Physics-Based 7.1 HeSuVi HRIRs (Built-In)**:
+- **Physics-Based 7.1 HeSuVi HRIRs (4 Built-In)**:
   - `IMAX_Theater_7.1.wav` — steep-rake cinema hall (`RT60 ~0.55 s`)
   - `Atmos_Theater_7.1.wav` — reference theater with overhead height cues (`RT60 ~0.42 s`)
   - `eSports_7.1.wav` — dry control room (`RT60 ~0.11 s`) with sharp 360° directionality and **full-range flat** tonal balance (no bass cut)
+  - `Clean_Downmix_7.1.wav` — uncolored zero-reverb 7.1 → 2.0 timing & flat all-pass phase downmix (`512` frames / `10.7 ms`, ultra-low CPU)
+- **Live Adjustable Native FX Rack**: Hosts native **LV2 & LADSPA** plugins in real time via PipeWire `filter-chain` (`pidsp-fx@<chain>.service`) with auto-discovered knobs, zero-drop live slider/toggle control (`pw-cli set-param`), a **Quick-Add Studio FX** bar (`ZamCompX2`, `LSP Compressor Stereo`, `LSP GOTT Compressor Stereo`, `ZamGateX2`, `Calf Deesser`, `ZaMaximX2`, `ZamDynamicEQ`, `ZamTube`), searchable library, and automatic Windows `.dll`/wrong-arch detection.
+- **Global Hardware Output Volume Slider & Reference Cue**: Top-bar master DAC ceiling (`0–100%` via `wpctl`) with mute, high-SPL warning colors for sensitive IEMs, and a gentle `90 ms` `-3 dBFS` reference ping played directly to the output DAC while adjusting (restored automatically on reboot).
 - **8-Channel Live Level Meters & Latency Monitor**: Dynamic per-channel meters (`FL, FR, FC, LFE, RL, RR, SL, SR` on 7.1 chains) with peak hold, DSP load, buffer/chunk latency, rate-adjust readout, and selectable chunksize.
 - **Dynamics Toggles**:
   - **Clip Protection** — bass-safe 3-stage protection (22 Hz subsonic guard, 12 ms slow-attack linked compressor, warm soft-clip limiter) that prevents clipping without flattening bass boom.
@@ -23,6 +26,8 @@ PiDSP turns any **Debian-based SBC** (Raspberry Pi 4 / 5 / Zero 2 W, DietPi, Arm
 - **SoundID Preference Finder**: Drop any audio file (`.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`) or use the built-in reference loop, drag a waveform loop window, run 5 blind A/B/C EQ rounds, and commit the editable bands straight into the active chain's PEQ.
 - **Drag-and-Drop HRIR & Plugin Manager**: Upload `.wav`/`.flac` HRIRs, `.so` LADSPA plugins, `.zip`/`.tar.gz` LV2 bundles, or `.yml`/`.json` CamillaDSP modules directly from the WebUI. Automatically installs native ARM64/Debian studio plugin suites (`lsp-plugins`, `calf-plugins`, `swh-plugins`, `tap-plugins`, `zam-plugins`) when available.
 - **Zero-Dependency Native CamillaDSP Client**: Built-in pure-Python RFC 6455 WebSocket client (`_CamillaWS`) tested with **CamillaDSP 4.1.3**.
+
+> **Versioning:** Releases use tire-date **`YY.WW`** format (2-digit year + ISO week of the year, e.g. `26.52` for 2026 Week 52). This keeps builds chronologically sortable for both humans and `apt`/`dpkg`.
 
 ---
 
@@ -42,9 +47,9 @@ sudo ./install.sh
 ```
 
 ### Option 3: Prebuilt `.deb` Package (ARM64)
-Download `pidsp_0.5.0_arm64.deb` from the [GitHub Releases](https://github.com/QouchPotato/PiDSP/releases) page, then run:
+Download `pidsp_26.52_arm64.deb` from the [GitHub Releases](https://github.com/QouchPotato/PiDSP/releases) page, then run:
 ```bash
-sudo apt install ./pidsp_0.5.0_arm64.deb
+sudo apt install ./pidsp_26.52_arm64.deb
 ```
 
 ### Build Your Own `.deb` (`arm64` / `armhf` / `amd64`)

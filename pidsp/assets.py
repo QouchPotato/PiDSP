@@ -20,7 +20,7 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB per uploaded file
 
 HRIR_EXTENSIONS = {".wav", ".flac"}
 SAMPLE_EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a"}
-PLUGIN_SINGLE_EXTENSIONS = {".so", ".yml", ".yaml", ".json"}
+PLUGIN_SINGLE_EXTENSIONS = {".so", ".yml", ".yaml", ".json", ".vst3", ".dll"}
 PLUGIN_ARCHIVE_EXTENSIONS = {".zip", ".tgz"}
 
 SYSTEM_PLUGIN_DIRS = [
@@ -300,8 +300,19 @@ def save_plugin_upload(
 
     if ext not in PLUGIN_SINGLE_EXTENSIONS and ext not in PLUGIN_ARCHIVE_EXTENSIONS and not is_targz:
         raise ValueError(
-            "Unsupported plugin format. Upload .so, .zip, .tar.gz, .tgz, .yml, .yaml, or .json."
+            "Unsupported plugin format. Upload .so, .zip, .tar.gz, .tgz, .vst3, .yml, .yaml, or .json."
         )
+
+    from .plugins import inspect_plugin_binary, introspect_ladspa_file, invalidate_catalog_cache
+
+    # Binary architecture / format check before saving single files
+    bin_info: Dict[str, Any] = {"format": "unknown", "arch": "unknown", "compatible": True, "warning": ""}
+    if not (is_targz or ext in PLUGIN_ARCHIVE_EXTENSIONS):
+        bin_info = inspect_plugin_binary(data, safe_name)
+        if bin_info["format"] == "windows_vst_dll":
+            raise ValueError(bin_info["warning"])
+        if bin_info["format"] == "native_so" and not bin_info["compatible"] and os.name != "nt":
+            raise ValueError(bin_info["warning"])
 
     registry = _load_plugin_registry()
     existing_ids = {item.get("id", "") for item in registry}
@@ -313,8 +324,9 @@ def save_plugin_upload(
         plugin_id = f"{base_slug}_{n}"
         n += 1
 
-    inferred_type = plugin_type if plugin_type in {"ladspa", "lv2", "camilla", "custom"} else None
+    inferred_type = plugin_type if plugin_type in {"ladspa", "lv2", "vst3", "camilla", "custom"} else None
     extracted_files: List[str] = []
+    auto_label = ""
 
     if is_targz or ext in PLUGIN_ARCHIVE_EXTENSIONS:
         bundle_dir = (PLUGIN_BUNDLES_DIR / plugin_id).resolve()
@@ -332,23 +344,36 @@ def save_plugin_upload(
 
         if inferred_type is None:
             has_ttl = any(f.lower().endswith(".ttl") for f in extracted_files)
-            inferred_type = "lv2" if has_ttl else "custom"
+            has_vst3 = any(".vst3" in f.lower() for f in extracted_files)
+            inferred_type = "lv2" if has_ttl else ("vst3" if has_vst3 else "custom")
         stored_path = str(bundle_dir)
-        auto_detail = f"Bundle ({len(extracted_files)} files)"
+        auto_detail = (
+            "VST3 bundle stored — use LV2/LADSPA for live PipeWire FX"
+            if inferred_type == "vst3"
+            else f"Bundle ({len(extracted_files)} files)"
+        )
     else:
         target = (PLUGIN_UPLOAD_DIR / safe_name).resolve()
         if target.parent != PLUGIN_UPLOAD_DIR.resolve():
             raise ValueError("Invalid plugin filename.")
         target.write_bytes(data)
         if inferred_type is None:
-            if ext == ".so":
+            if ext == ".vst3":
+                inferred_type = "vst3"
+            elif ext == ".so":
                 inferred_type = "ladspa"
             elif ext in {".yml", ".yaml", ".json"}:
                 inferred_type = "camilla"
             else:
                 inferred_type = "custom"
         stored_path = str(target)
-        auto_detail = f"Uploaded {ext.lstrip('.').upper()} plugin"
+        auto_detail = bin_info["warning"] or f"Uploaded {ext.lstrip('.').upper()} plugin"
+        if inferred_type == "ladspa" and os.name != "nt":
+            found = introspect_ladspa_file(target)
+            if found:
+                auto_label = found[0].get("label", "")
+                pcount = len(found[0].get("params", []))
+                auto_detail = f"LADSPA · {found[0]['name']} · {pcount} adjustable control(s)"
 
     entry = {
         "id": plugin_id,
@@ -356,13 +381,15 @@ def save_plugin_upload(
         "plugin_type": inferred_type,
         "filename": safe_name,
         "uri_or_file": stored_path,
+        "label": auto_label,
         "source": "uploaded",
-        "detail": (detail or auto_detail).strip()[:160],
+        "detail": (detail or auto_detail).strip()[:200],
         "size_bytes": len(data),
         "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     registry.append(entry)
     _save_plugin_registry(registry)
+    invalidate_catalog_cache()
     return entry
 
 

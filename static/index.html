@@ -10,11 +10,17 @@
   <header class="topbar">
     <div class="brand-group">
       <div class="brand">Pi<span>DSP</span></div>
-      <span class="version-pill" id="appVersionPill">v0.5.0</span>
+      <span class="version-pill" id="appVersionPill">v26.52</span>
       <span class="env-pill" id="envPill">Loading…</span>
     </div>
     <div class="top-actions">
       <span class="status-pill" id="statusBar">Initializing…</span>
+      <div class="global-vol-ctrl" title="Global hardware DAC output volume ceiling (plays a short reference cue while adjusting)">
+        <button type="button" id="globalMuteBtn" class="vol-icon-btn" title="Mute / Unmute global output" aria-label="Mute global output">🔊</button>
+        <input type="range" id="globalVolSlider" class="global-vol-slider" min="0" max="100" step="1" value="40" aria-label="Global output volume" />
+        <span id="globalVolLabel" class="mono vol-readout">40%</span>
+        <button type="button" id="globalVolCueBtn" class="vol-icon-btn" title="Play max-volume reference cue on output DAC" aria-label="Play reference cue">♪</button>
+      </div>
       <button type="button" id="deployPreviewBtn" class="btn btn-sm">Pi Deploy / .deb</button>
       <button type="button" id="globalSafeModeBtn" class="btn" title="1024-sample drift-synced buffers, PipeWire 1024 quantum, performance CPU governor, reduced USB telemetry traffic &amp; 16-bit USB mode on rebind">Safe Mode: OFF</button>
       <button type="button" id="globalBypassBtn" class="btn">Global Bypass: OFF</button>
@@ -502,33 +508,32 @@
         <div class="card">
           <div class="card-header">
             <div>
-              <h3>Processing Strip (Plugins &amp; FX)</h3>
-              <p class="muted">Ordered LADSPA / LV2 / CamillaDSP slots active on this chain.</p>
+              <h3>Live Adjustable FX Rack</h3>
+              <p class="muted">Native LV2 &amp; LADSPA plugins hosted in real time via PipeWire <code>filter-chain</code>. Click <strong>Adjust Knobs</strong> on any slot for zero-drop live control.</p>
             </div>
             <button type="button" id="addPluginBtn" class="btn btn-primary btn-sm">+ Add Custom Slot</button>
           </div>
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>On</th>
-                  <th>Plugin</th>
-                  <th>Type</th>
-                  <th>URI / File &amp; Detail</th>
-                  <th class="align-right">Order / Remove</th>
-                </tr>
-              </thead>
-              <tbody id="pluginsTableBody"></tbody>
-            </table>
+          <div class="fx-compat-note">
+            <strong>VST / ARM64 note:</strong> Windows x86/x64 <code>.dll</code> VSTs (like <code>ReaComp.dll</code>) cannot run natively on ARM64 Linux. Use the built-in native equivalents below — <strong>ZamCompX2</strong> (ReaComp-style) and <strong>LSP Compressor Stereo</strong> — or upload any native <code>aarch64</code> LV2 / LADSPA plugin (such as an ARM64 <code>RNNoise</code> build).
           </div>
+          <div id="pluginsRackList" class="fx-rack"></div>
         </div>
 
         <div class="card">
           <div class="card-header">
             <div>
-              <h3>Dev Plugin Drop-In &amp; Library</h3>
-              <p class="muted">Drop <code>.so</code>, <code>.zip</code> / <code>.tar.gz</code> LV2 bundles, or <code>.yaml</code>/<code>.json</code> CamillaDSP modules to test now and bundle into the <code>.deb</code> later.</p>
+              <h3>Quick-Add Studio FX</h3>
+              <p class="muted">One-click native adjustable plugins already installed on your Pi.</p>
+            </div>
+          </div>
+          <div id="fxQuickBar" class="fx-quick-bar"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Plugin Drop-In &amp; Full Library</h3>
+              <p class="muted">Drop native <code>.so</code> LADSPA plugins, <code>.zip</code> / <code>.tar.gz</code> LV2 bundles, or <code>.yaml</code>/<code>.json</code> CamillaDSP modules. Windows <code>.dll</code> / wrong-arch files are flagged automatically.</p>
             </div>
           </div>
           <div id="pluginDropZone" class="drop-zone">
@@ -540,12 +545,13 @@
                   <option value="">Auto-detect</option>
                   <option value="ladspa">LADSPA</option>
                   <option value="lv2">LV2</option>
+                  <option value="vst3">VST3</option>
                   <option value="camilla">CamillaDSP</option>
                   <option value="custom">Custom</option>
                 </select>
                 <label class="btn btn-sm btn-primary file-btn">
                   Upload Plugin
-                  <input type="file" id="pluginFileInput" accept=".so,.zip,.gz,.tgz,.yml,.yaml,.json" hidden />
+                  <input type="file" id="pluginFileInput" accept=".so,.zip,.gz,.tgz,.vst3,.dll,.yml,.yaml,.json" hidden />
                 </label>
               </div>
             </div>
@@ -561,11 +567,14 @@
             </table>
           </div>
 
-          <h4 class="section-subtitle" style="margin-top:16px;">System Plugins Detected on Pi</h4>
-          <div class="table-wrap">
+          <div class="fx-lib-head">
+            <h4 class="section-subtitle" style="margin:0;">Adjustable Native Plugins on Host (<span id="systemPluginsCount">0</span>)</h4>
+            <input type="text" id="systemPluginSearch" placeholder="Search compressor, gate, rnnoise, eq…" style="max-width:280px;" />
+          </div>
+          <div class="table-wrap" style="max-height:360px; overflow-y:auto;">
             <table class="data-table">
               <thead>
-                <tr><th>Name</th><th>Type</th><th>Path</th><th class="align-right">Attach</th></tr>
+                <tr><th>Name</th><th>Type</th><th>I/O &amp; Controls</th><th class="align-right">Attach</th></tr>
               </thead>
               <tbody id="systemPluginsBody"></tbody>
             </table>

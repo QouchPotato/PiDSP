@@ -47,6 +47,7 @@ install -m 0644 "${REPO_ROOT}/packaging/systemd/pidsp-web.service" "${STAGE}/etc
 install -m 0644 "${REPO_ROOT}/packaging/systemd/pidsp-usb-gadget.service" "${STAGE}/etc/systemd/system/pidsp-usb-gadget.service"
 install -m 0644 "${REPO_ROOT}/packaging/systemd/pidsp-pipewire.service" "${STAGE}/etc/systemd/system/pidsp-pipewire.service"
 install -m 0644 "${REPO_ROOT}/packaging/systemd/pidsp-wireplumber.service" "${STAGE}/etc/systemd/system/pidsp-wireplumber.service"
+install -m 0644 "${REPO_ROOT}/packaging/systemd/pidsp-fx@.service" "${STAGE}/etc/systemd/system/pidsp-fx@.service"
 install -m 0644 "${REPO_ROOT}/packaging/systemd/pidsp-camilladsp@.service" "${STAGE}/etc/systemd/system/pidsp-camilladsp@.service"
 
 # Copy offline USB networking & headless WirePlumber configs

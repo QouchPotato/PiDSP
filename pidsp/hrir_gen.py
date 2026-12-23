@@ -1,9 +1,10 @@
 """Pure-Python physics-based binaural 7.1 theater HRIR generator (HeSuVi 14-channel WAV).
 
-Synthesizes three binaural 7.1 impulse responses at 48,000 Hz, 24-bit PCM:
+Synthesizes four binaural 7.1 impulse responses at 48,000 Hz, 24-bit PCM:
   - IMAX_Theater_7.1.wav  (22 x 26 x 15 m steep-rake hall, RT60 ~0.55 s)
   - Atmos_Theater_7.1.wav (16 x 20 x 9.5 m reference room + overhead height cues, RT60 ~0.42 s)
   - eSports_7.1.wav       (6.8 x 7.2 x 3.6 m dry control room, sharp 360° imaging, full-range flat)
+  - Clean_Downmix_7.1.wav (uncolored zero-reverb 7.1 -> 2.0 downmix with ITD, head-shadow & all-pass phase)
 
 Acoustic physics modeled per speaker & ear:
   1. Woodworth spherical-head ITD (a = 0.0875 m, c = 343 m/s) with fractional delay.
@@ -127,6 +128,29 @@ THEATER_SPECS: Dict[str, Dict] = {
         },
         "eq_polish": [],
     },
+    "Clean_Downmix_7.1.wav": {
+        "name": "Clean Downmix 7.1 (Timing & Phase)",
+        "profile": "downmix",
+        "seed": 16400,
+        "room": (4.0, 4.0, 3.0),
+        "listener": (2.0, 2.0, 1.5),
+        "duration_s": 512.0 / 48000.0,
+        "rt60_s": 0.0,
+        "wall_absorption": 1.0,
+        "reverb_level": 0.0,
+        "early_level": 0.0,
+        "has_height_cues": False,
+        "speakers": {
+            "FL": (-30.0, 0.0, 2.0),
+            "FC": (0.0, 0.0, 2.0),
+            "FR": (30.0, 0.0, 2.0),
+            "SL": (-90.0, 0.0, 2.0),
+            "SR": (90.0, 0.0, 2.0),
+            "RL": (-135.0, 0.0, 2.0),
+            "RR": (135.0, 0.0, 2.0),
+        },
+        "eq_polish": [],
+    },
 }
 
 
@@ -165,6 +189,14 @@ def _biquad_coeffs(ftype: str, freq: float, q: float, gain_db: float, fs: int = 
         b0 = (1.0 - cosw) * 0.5
         b1 = 1.0 - cosw
         b2 = (1.0 - cosw) * 0.5
+        a0 = 1.0 + alpha
+        a1 = -2.0 * cosw
+        a2 = 1.0 - alpha
+    elif ftype == "Allpass":
+        # Exact RBJ 2nd-order all-pass: 0.00 dB flat magnitude at all frequencies
+        b0 = 1.0 - alpha
+        b1 = -2.0 * cosw
+        b2 = 1.0 + alpha
         a0 = 1.0 + alpha
         a1 = -2.0 * cosw
         a2 = 1.0 - alpha
@@ -208,6 +240,10 @@ def _head_shadow_gain_db(az_deg: float, elev_deg: float, ear: int, profile: str 
     sin_lat = max(-1.0, min(1.0, math.sin(az) * math.cos(el)))
     is_ipsilateral = (sin_lat >= 0.0 and ear == 1) or (sin_lat < 0.0 and ear == 0)
     mag = abs(sin_lat)
+    if profile == "downmix":
+        if is_ipsilateral:
+            return (0.0, 0.0)
+        return (-4.5 * mag, -5.0 * mag)
     if profile == "esports":
         if is_ipsilateral:
             return (1.0 * mag, 1.4 * mag)
@@ -231,6 +267,18 @@ def _add_frac_impulse(buf: List[float], delay_samp: float, amp: float) -> None:
 def _pinna_filters(az_deg: float, elev_deg: float, ear: int, has_height: bool, profile: str = "theater") -> List[Tuple[str, float, float, float]]:
     """Blauert pinna spectral cues tuned for clear front vs. side vs. rear localization."""
     abs_az = abs(az_deg)
+    if profile == "downmix":
+        filters: List[Tuple[str, float, float, float]] = []
+        # Flat-magnitude all-pass phase cues for surround separation without coloring tone
+        if abs_az > 115.0:
+            filters.append(("Allpass", 1400.0, 0.707, 0.0))
+        elif abs_az > 45.0:
+            filters.append(("Allpass", 2600.0, 0.707, 0.0))
+        # Smooth contralateral head-shadow shelf (broadband gain applied directly in _render_channel)
+        _broad_db, shelf_db = _head_shadow_gain_db(az_deg, elev_deg, ear, profile="downmix")
+        if abs(shelf_db) > 0.1:
+            filters.append(("Highshelf", 2200.0, 0.707, shelf_db))
+        return filters
     if profile == "esports":
         if abs_az <= 45.0:
             filters = [
@@ -322,66 +370,72 @@ def _render_channel(spec: Dict, spk_key: str, ear: int, seed: int) -> List[float
     sy = max(0.4, min(room_l - 0.4, sy))
     sz = max(0.6, min(room_h - 0.4, sz))
 
-    # 1. Direct path (aligned relative to base ~1.8 ms pre-delay so all channels share crisp onset)
-    base_delay = 86.0  # ~1.8 ms @ 48 kHz
+    profile = spec.get("profile", "theater")
+    # 1. Direct path (aligned relative to pre-delay so all channels share crisp onset)
+    base_delay = 48.0 if profile == "downmix" else 86.0  # 1.0 ms (downmix) / 1.8 ms (rooms) @ 48 kHz
     direct_itd = _woodworth_itd_samples(az_deg, elev_deg, ear)
     direct_amp = 0.72
+    if profile == "downmix":
+        broad_db, _shelf_db = _head_shadow_gain_db(az_deg, elev_deg, ear, profile="downmix")
+        direct_amp *= 10.0 ** (broad_db / 20.0)
     _add_frac_impulse(direct_buf, base_delay + direct_itd, direct_amp)
 
-    # Apply speaker-angle Blauert pinna + head-shadow spectral cues to direct sound
+    # Apply speaker-angle Blauert pinna + head-shadow spectral cues (or flat all-pass phase for downmix)
     for ftype, freq, q, gain in _pinna_filters(
-        az_deg, elev_deg, ear, spec["has_height_cues"], profile=spec.get("profile", "theater")
+        az_deg, elev_deg, ear, spec["has_height_cues"], profile=profile
     ):
         _apply_biquad_inplace(direct_buf, _biquad_coeffs(ftype, freq, q, gain))
 
-    # 2. 1st-order 3D image-source early reflections across all 6 walls
-    images = [
-        (-sx, sy, sz, "left_wall"),
-        (2.0 * room_w - sx, sy, sz, "right_wall"),
-        (sx, -sy, sz, "front_wall"),
-        (sx, 2.0 * room_l - sy, sz, "back_wall"),
-        (sx, sy, -sz, "floor"),
-        (sx, sy, 2.0 * room_h - sz, "ceiling"),
-    ]
-    wall_refl_gain = math.sqrt(1.0 - spec["wall_absorption"]) * spec["early_level"]
-    for ix, iy, iz, wname in images:
-        r_az, r_el, r_dist = _direction_angles(listener, (ix, iy, iz))
-        extra_dist = max(0.4, r_dist - dist_m)
-        delay_samp = base_delay + (extra_dist / SPEED_OF_SOUND) * SAMPLE_RATE + _woodworth_itd_samples(r_az, r_el, ear)
-        # Ceiling reflection boosted slightly in Atmos theater for overhead height envelopment
-        boost = 1.35 if (spec["has_height_cues"] and wname == "ceiling") else 1.0
-        amp = (dist_m / r_dist) * wall_refl_gain * boost
-        _add_frac_impulse(refl_buf, delay_samp, amp)
+    # 2. 1st-order 3D image-source early reflections across all 6 walls (skipped when early_level <= 0)
+    if spec.get("early_level", 0.0) > 0.0:
+        images = [
+            (-sx, sy, sz, "left_wall"),
+            (2.0 * room_w - sx, sy, sz, "right_wall"),
+            (sx, -sy, sz, "front_wall"),
+            (sx, 2.0 * room_l - sy, sz, "back_wall"),
+            (sx, sy, -sz, "floor"),
+            (sx, sy, 2.0 * room_h - sz, "ceiling"),
+        ]
+        wall_refl_gain = math.sqrt(1.0 - spec["wall_absorption"]) * spec["early_level"]
+        for ix, iy, iz, wname in images:
+            r_az, r_el, r_dist = _direction_angles(listener, (ix, iy, iz))
+            extra_dist = max(0.4, r_dist - dist_m)
+            delay_samp = base_delay + (extra_dist / SPEED_OF_SOUND) * SAMPLE_RATE + _woodworth_itd_samples(r_az, r_el, ear)
+            # Ceiling reflection boosted slightly in Atmos theater for overhead height envelopment
+            boost = 1.35 if (spec["has_height_cues"] and wname == "ceiling") else 1.0
+            amp = (dist_m / r_dist) * wall_refl_gain * boost
+            _add_frac_impulse(refl_buf, delay_samp, amp)
 
-    # Wall absorption low-pass on early reflections
-    _apply_biquad_inplace(refl_buf, _biquad_coeffs("Lowpass", 5200.0, 0.707, 0.0))
+        # Wall absorption low-pass on early reflections
+        _apply_biquad_inplace(refl_buf, _biquad_coeffs("Lowpass", 5200.0, 0.707, 0.0))
 
-    # 3. Decorrelated velvet-noise late reverb tail (exponential RT60 decay)
-    rng = random.Random(seed)
-    tail_start = int(0.018 * SAMPLE_RATE)  # 18 ms onset
-    density = 1800.0  # impulses/sec
-    step = max(1, int(SAMPLE_RATE / density))
-    decay_k = math.log(1000.0) / max(0.1, spec["rt60_s"])
-    rev_scale = spec["reverb_level"] * 0.42
-    for pos in range(tail_start, n_samples - 64, step):
-        t_s = (pos - tail_start) / SAMPLE_RATE
-        idx = pos + rng.randint(0, step - 1)
-        if idx >= n_samples:
-            break
-        env = math.exp(-decay_k * t_s)
-        sign = 1.0 if rng.random() >= 0.5 else -1.0
-        fade_in = min(1.0, t_s / 0.025)
-        tail_buf[idx] += sign * env * fade_in * rev_scale
+    # 3. Decorrelated velvet-noise late reverb tail (skipped when reverb_level <= 0)
+    if spec.get("reverb_level", 0.0) > 0.0 and spec.get("rt60_s", 0.0) > 0.0:
+        rng = random.Random(seed)
+        tail_start = int(0.018 * SAMPLE_RATE)  # 18 ms onset
+        density = 1800.0  # impulses/sec
+        step = max(1, int(SAMPLE_RATE / density))
+        decay_k = math.log(1000.0) / max(0.1, spec["rt60_s"])
+        rev_scale = spec["reverb_level"] * 0.42
+        for pos in range(tail_start, n_samples - 64, step):
+            t_s = (pos - tail_start) / SAMPLE_RATE
+            idx = pos + rng.randint(0, step - 1)
+            if idx >= n_samples:
+                break
+            env = math.exp(-decay_k * t_s)
+            sign = 1.0 if rng.random() >= 0.5 else -1.0
+            fade_in = min(1.0, t_s / 0.025)
+            tail_buf[idx] += sign * env * fade_in * rev_scale
 
-    # Air absorption filter on late reverb tail
-    _apply_biquad_inplace(tail_buf, _biquad_coeffs("Lowpass", 3600.0, 0.65, 0.0))
+        # Air absorption filter on late reverb tail
+        _apply_biquad_inplace(tail_buf, _biquad_coeffs("Lowpass", 3600.0, 0.65, 0.0))
 
-    # Sum components + theater eq polish + gentle end fade-out
+    # Sum components + eq polish + gentle end fade-out
     out = [direct_buf[i] + refl_buf[i] + tail_buf[i] for i in range(n_samples)]
     for ftype, freq, q, gain in spec.get("eq_polish", []):
         _apply_biquad_inplace(out, _biquad_coeffs(ftype, freq, q, gain))
 
-    fade_len = min(512, n_samples // 10)
+    fade_len = min(48 if profile == "downmix" else 512, n_samples // 10)
     for k in range(fade_len):
         w = 0.5 * (1.0 + math.cos(math.pi * k / fade_len))
         out[n_samples - fade_len + k] *= w

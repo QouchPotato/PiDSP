@@ -31,10 +31,13 @@ else:
 
 from pidsp.camilla import dump_yaml, generate_camilla_config
 from pidsp.devices import build_devices_index
+from pidsp.plugins import chain_has_live_fx, generate_filter_chain_conf
 from pidsp.state import load_state
+from pidsp.volume import set_hw_volume
 
 CHAINS_DIR = Path("/etc/pidsp/chains")
 ENV_DIR = Path("/etc/pidsp/env")
+FX_DIR = Path("/etc/pidsp/fx")
 PIPEWIRE_CONF = Path("/etc/pipewire/pipewire.conf.d/99-pidsp.conf")
 ASOUND_CONF = Path("/etc/asound.conf")
 CDSP_BIN = Path("/usr/local/bin/camilladsp")
@@ -272,7 +275,8 @@ def write_asound_conf(
     chain_configs: List[Dict],
     num_to_id: Dict[str, str],
     num_to_desc: Dict[str, str],
-) -> None:
+    fx_chain_ids: Optional[List[str]] = None,
+) -> Dict[str, str]:
     default_out = _pick_preferred_hw_node(pw_nodes.get("hw_sinks", [])) or "-1"
     # Never fall back to "-1" for default_in when no physical mic exists (avoids hijacking UAC2Gadget!)
     default_in = _pick_preferred_hw_node(pw_nodes.get("hw_sources", []))
@@ -451,7 +455,36 @@ def write_asound_conf(
                 ]
             )
 
+    # 5. Live PipeWire filter-chain FX rack playback aliases (only for chains with active hostable FX)
+    for cid in (fx_chain_ids or []):
+        alias = f"pidsp_fx_{cid}"
+        if alias in defined_aliases:
+            continue
+        defined_aliases.add(alias)
+        lines.extend(
+            [
+                f"pcm.{alias} {{",
+                "    type pipewire",
+                f'    playback_node "pidsp_fx_in_{cid}"',
+                "}",
+                "",
+            ]
+        )
+
     ASOUND_CONF.write_text("\n".join(lines), encoding="utf-8")
+
+    # Build alias -> PipeWire target node map so FX racks route straight to each chain's real target
+    alias_to_node: Dict[str, str] = {}
+    cur_alias = ""
+    for line in lines:
+        m_a = re.match(r"^pcm\.([A-Za-z0-9_]+)\s*\{", line)
+        if m_a:
+            cur_alias = m_a.group(1)
+            continue
+        m_n = re.match(r'^\s*playback_node\s+"([^"]+)"', line)
+        if m_n and cur_alias:
+            alias_to_node[cur_alias] = m_n.group(1)
+    return alias_to_node
 
 
 def _validate_chain_yaml(path: Path) -> None:
@@ -474,6 +507,22 @@ def _validate_chain_yaml(path: Path) -> None:
         print(f"  [check SKIP] {path.name}: {exc}")
 
 
+def _wait_for_fx_node(chain_id: str, wait_seconds: float = 3.0) -> bool:
+    target = f"pidsp_fx_in_{chain_id}"
+    env = dict(os.environ)
+    env["XDG_RUNTIME_DIR"] = "/run/pidsp-audio"
+    deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < deadline:
+        try:
+            proc = subprocess.run(["pw-dump"], env=env, capture_output=True, text=True, timeout=3, check=False)
+            if proc.returncode == 0 and target in proc.stdout:
+                return True
+        except Exception:
+            pass
+        time.sleep(0.25)
+    return False
+
+
 def _stop_stale_chain_units(active_ids: set[str]) -> None:
     for old_env in ENV_DIR.glob("*"):
         cid = old_env.name
@@ -481,6 +530,9 @@ def _stop_stale_chain_units(active_ids: set[str]) -> None:
             unit = f"pidsp-camilladsp@{cid}.service"
             subprocess.run(["systemctl", "disable", "--now", unit], check=False)
             old_env.unlink(missing_ok=True)
+            fx_unit = f"pidsp-fx@{cid}.service"
+            subprocess.run(["systemctl", "disable", "--now", fx_unit], check=False)
+            (FX_DIR / f"{cid}.conf").unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -492,6 +544,7 @@ def main() -> int:
     devices_by_id = build_devices_index(state.virtual_cables)
     CHAINS_DIR.mkdir(parents=True, exist_ok=True)
     ENV_DIR.mkdir(parents=True, exist_ok=True)
+    FX_DIR.mkdir(parents=True, exist_ok=True)
 
     safe_mode = bool(getattr(state, "global_safe_mode", False))
     pw_changed = write_pipewire_conf(safe_mode=safe_mode)
@@ -507,25 +560,75 @@ def main() -> int:
     print(f"PipeWire gadget_sources (Win->Pi): {[n['name'] + ' (' + n['card_id'] + ')' for n in pw_nodes['gadget_sources']]}")
     print(f"PipeWire gadget_sinks (Pi->Win): {[n['name'] + ' (' + n['card_id'] + ')' for n in pw_nodes['gadget_sinks']]}")
 
-    chain_configs: List[Dict] = []
-    chain_pairs = []
+    # Restore saved ear-safe hardware output volume & mute state
+    vol_res = set_hw_volume(
+        float(getattr(state, "global_volume", 40.0)),
+        bool(getattr(state, "global_muted", False)),
+    )
+    print(f"Hardware output volume restored: {vol_res.get('volume')}% (muted={vol_res.get('muted')}, live={vol_res.get('live')})")
+
+    chain_configs_direct: List[Dict] = []
+    fx_chain_ids: List[str] = []
     for chain in state.chains:
-        cfg = generate_camilla_config(
+        cfg_direct = generate_camilla_config(
             chain,
             devices_by_id,
             global_bypass=state.global_bypass,
             global_safe_mode=safe_mode,
+            use_fx_sink=False,
         )
-        chain_configs.append(cfg)
-        chain_pairs.append((chain, cfg))
+        chain_configs_direct.append(cfg_direct)
+        if chain_has_live_fx(chain, global_bypass=state.global_bypass):
+            fx_chain_ids.append(chain.id)
 
-    write_asound_conf(state.virtual_cables, pw_nodes, chain_configs, num_to_id, num_to_desc)
-    print(f"Wrote {ASOUND_CONF}")
+    alias_to_node = write_asound_conf(
+        state.virtual_cables,
+        pw_nodes,
+        chain_configs_direct,
+        num_to_id,
+        num_to_desc,
+        fx_chain_ids=fx_chain_ids,
+    )
+    print(f"Wrote {ASOUND_CONF} (live FX chains: {fx_chain_ids})")
 
     has_hw_mic = bool(pw_nodes.get("hw_sources"))
     active_ids = set()
-    for chain, cfg in chain_pairs:
+    for chain, cfg_direct in zip(state.chains, chain_configs_direct):
         active_ids.add(chain.id)
+        use_fx = chain.id in fx_chain_ids
+        fx_conf_path = FX_DIR / f"{chain.id}.conf"
+        fx_unit = f"pidsp-fx@{chain.id}.service"
+
+        cap_dev = str(cfg_direct.get("devices", {}).get("capture", {}).get("device") or "")
+        is_hw_mic_chain = cap_dev == "pidsp_default_in" or cap_dev.startswith("pidsp_hw_")
+
+        if use_fx:
+            pb_alias = str(cfg_direct.get("devices", {}).get("playback", {}).get("device") or "")
+            real_target = alias_to_node.get(pb_alias, "-1")
+            out_ch = max(1, len(chain.output_channels or [0, 1]))
+            fx_conf = generate_filter_chain_conf(
+                chain,
+                target_node=real_target,
+                out_channels=out_ch,
+                global_bypass=state.global_bypass,
+            )
+            if fx_conf:
+                fx_conf_path.write_text(fx_conf, encoding="utf-8")
+                print(f"  [fx] Wrote {fx_conf_path} -> {real_target}")
+                cfg = generate_camilla_config(
+                    chain,
+                    devices_by_id,
+                    global_bypass=state.global_bypass,
+                    global_safe_mode=safe_mode,
+                    use_fx_sink=True,
+                )
+            else:
+                use_fx = False
+                cfg = cfg_direct
+        else:
+            cfg = cfg_direct
+            fx_conf_path.unlink(missing_ok=True)
+
         out_path = CHAINS_DIR / f"{chain.id}.yml"
         out_path.write_text(dump_yaml(cfg), encoding="utf-8")
 
@@ -539,12 +642,17 @@ def main() -> int:
 
         if args.restart:
             unit = f"pidsp-camilladsp@{chain.id}.service"
-            cap_dev = str(cfg.get("devices", {}).get("capture", {}).get("device") or "")
-            is_hw_mic_chain = cap_dev == "pidsp_default_in" or cap_dev.startswith("pidsp_hw_")
             if is_hw_mic_chain and not has_hw_mic:
                 print(f"  [skip] {chain.id}: no physical capture input connected (prevents hijacking Windows playback)")
+                subprocess.run(["systemctl", "disable", "--now", fx_unit], check=False)
                 subprocess.run(["systemctl", "disable", "--now", unit], check=False)
                 continue
+            if use_fx:
+                subprocess.run(["systemctl", "enable", fx_unit], check=False)
+                subprocess.run(["systemctl", "restart", fx_unit], check=False)
+                _wait_for_fx_node(chain.id, wait_seconds=3.0)
+            else:
+                subprocess.run(["systemctl", "disable", "--now", fx_unit], check=False)
             subprocess.run(["systemctl", "enable", unit], check=False)
             subprocess.run(["systemctl", "restart", unit], check=False)
 

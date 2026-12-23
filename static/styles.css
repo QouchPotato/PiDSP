@@ -163,6 +163,57 @@ p {
   gap: 10px;
 }
 
+.global-vol-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.global-vol-slider {
+  width: 108px !important;
+  margin: 0;
+  cursor: pointer;
+}
+
+.vol-readout {
+  min-width: 34px;
+  text-align: right;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.vol-readout.vol-warn {
+  color: #fbbf24;
+}
+
+.vol-readout.vol-high {
+  color: #f87171;
+}
+
+.vol-icon-btn {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 5px;
+  font-size: 0.88rem;
+  line-height: 1;
+}
+
+.vol-icon-btn:hover {
+  background: var(--surface-2);
+}
+
+.vol-icon-btn.muted {
+  color: #f87171;
+}
+
 /* Buttons & inputs */
 .btn {
   background: var(--surface-2);
@@ -1704,4 +1755,153 @@ input[type="checkbox"] {
   .dynamics-toggles {
     grid-template-columns: 1fr;
   }
+}
+
+/* ================= LIVE ADJUSTABLE FX RACK ================= */
+.fx-compat-note {
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(77, 163, 255, 0.08);
+  border: 1px dashed rgba(77, 163, 255, 0.4);
+  color: #cfe4ff;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.fx-rack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fx-slot-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.fx-slot-card.expanded {
+  border-color: rgba(77, 163, 255, 0.5);
+}
+
+.fx-slot-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+}
+
+.fx-slot-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.fx-slot-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fx-slot-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.fx-knobs-drawer {
+  padding: 14px;
+  border-top: 1px solid var(--border);
+  background: #0c121e;
+}
+
+.fx-knobs-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.fx-knobs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.fx-knob-item {
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fx-knob-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.fx-knob-label {
+  color: var(--text);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-knob-val {
+  color: #8cc4ff;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.fx-quick-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.fx-quick-card {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fx-quick-card strong {
+  font-size: 0.88rem;
+}
+
+.fx-quick-card p {
+  font-size: 0.77rem;
+  color: var(--muted);
+  margin: 2px 0 0;
+}
+
+.fx-lib-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 8px;
 }

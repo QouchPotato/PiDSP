@@ -49,10 +49,20 @@ from .models import (
     DSPChainCreate,
     DSPChainUpdate,
     GlobalStateUpdate,
+    GlobalVolumeUpdate,
+    PluginParamsUpdate,
     USBModeUpdate,
     VirtualCable,
     VirtualCableCreate,
     VirtualCableUpdate,
+)
+from .volume import get_hw_volume, play_volume_cue, set_hw_volume
+from .plugins import (
+    apply_live_plugin_params,
+    chain_has_live_fx,
+    describe_plugin_slot,
+    get_plugin_catalog,
+    host_arch,
 )
 from .state import (
     default_mic_plugins,
@@ -115,10 +125,12 @@ def _bootstrap_payload() -> Dict[str, Any]:
         "sample_rates": SUPPORTED_SAMPLE_RATES,
         "chunksizes": SUPPORTED_CHUNKSIZES,
         "usb_budget": usb_budget,
+        "hw_volume": get_hw_volume(),
         "platform": {
             "os_name": os.name,
             "simulated_devices": devices["simulated"],
             "data_dir": str(DATA_DIR),
+            "host_arch": host_arch(),
         },
         "camilla_status": camilla_status,
         "device_count": len(devices_by_id),
@@ -157,6 +169,13 @@ def update_global(payload: GlobalStateUpdate) -> Dict[str, Any]:
         state.global_safe_mode = payload.global_safe_mode
         safe_mode_changed = True
 
+    if payload.global_volume is not None:
+        state.global_volume = round(max(0.0, min(100.0, float(payload.global_volume))), 1)
+    if payload.global_muted is not None:
+        state.global_muted = bool(payload.global_muted)
+    if payload.global_volume is not None or payload.global_muted is not None:
+        set_hw_volume(state.global_volume, state.global_muted)
+
     if payload.active_chain_id is not None:
         if any(c.id == payload.active_chain_id for c in state.chains):
             state.active_chain_id = payload.active_chain_id
@@ -190,6 +209,29 @@ def update_global(payload: GlobalStateUpdate) -> Dict[str, Any]:
             )
 
     return {"state": state.model_dump(), "camilladsp": sync_results, "resynced": resynced}
+
+
+@app.post("/api/global/volume")
+def update_global_volume(payload: GlobalVolumeUpdate) -> Dict[str, Any]:
+    state = load_state()
+    if payload.volume is not None:
+        state.global_volume = round(max(0.0, min(100.0, float(payload.volume))), 1)
+    if payload.muted is not None:
+        state.global_muted = bool(payload.muted)
+    save_state(state)
+
+    hw_res = set_hw_volume(state.global_volume, state.global_muted)
+    cue_res: Dict[str, Any] = {"played_on_host": False}
+    if payload.play_cue and not state.global_muted and state.global_volume > 0.0:
+        cue_res = play_volume_cue()
+
+    return {
+        "volume": state.global_volume,
+        "muted": state.global_muted,
+        "live": bool(hw_res.get("live", False)),
+        "played_on_host": bool(cue_res.get("played_on_host", False)),
+        "state": state.model_dump(),
+    }
 
 
 @app.post("/api/usb-mode")
@@ -393,7 +435,7 @@ def update_chain(chain_id: str, payload: DSPChainUpdate) -> Dict[str, Any]:
 
     save_state(state)
 
-    # Re-sync /etc/asound.conf & restart chain instance when routing/hardware fields change
+    # Re-sync /etc/asound.conf, live FX racks & restart chain instance when routing/plugin fields change
     routing_fields = {
         "input_device_id",
         "output_device_id",
@@ -401,16 +443,20 @@ def update_chain(chain_id: str, payload: DSPChainUpdate) -> Dict[str, Any]:
         "chunksize",
         "input_channels",
         "output_channels",
+        "plugins",
     }
+    fx_bypass_changed = (
+        "bypass" in updates or "enabled" in updates
+    ) and (chain_has_live_fx(chain, state.global_bypass) or chain_has_live_fx(updated_chain, state.global_bypass))
     resynced = False
-    if routing_fields.intersection(updates.keys()) and SYNC_SERVICES_SCRIPT.exists():
+    if (routing_fields.intersection(updates.keys()) or fx_bypass_changed) and SYNC_SERVICES_SCRIPT.exists():
         py_bin = "/opt/pidsp/venv/bin/python" if os.path.exists("/opt/pidsp/venv/bin/python") else "python3"
         try:
             subprocess.run(
                 ["sudo", py_bin, str(SYNC_SERVICES_SCRIPT), "--restart"],
                 capture_output=True,
                 text=True,
-                timeout=25,
+                timeout=30,
                 check=False,
             )
             resynced = True
@@ -418,11 +464,13 @@ def update_chain(chain_id: str, payload: DSPChainUpdate) -> Dict[str, Any]:
             pass
 
     devices_by_id = build_devices_index(state.virtual_cables)
+    use_fx = chain_has_live_fx(updated_chain, state.global_bypass)
     cdsp = sync_chain_to_camilladsp(
         updated_chain,
         devices_by_id,
         global_bypass=state.global_bypass,
         global_safe_mode=state.global_safe_mode,
+        use_fx_sink=use_fx,
     )
     if resynced:
         cdsp["resynced"] = True
@@ -544,6 +592,62 @@ def api_all_telemetry() -> Dict[str, Any]:
             )
             for chain in state.chains
         }
+    }
+
+
+# ================= LIVE ADJUSTABLE FX PLUGINS (LV2 / LADSPA) =================
+
+
+@app.get("/api/plugins/catalog")
+def api_plugins_catalog(refresh: bool = False) -> Dict[str, Any]:
+    cat = get_plugin_catalog(force_refresh=refresh)
+    return {
+        "host_arch": cat["host_arch"],
+        "total": cat["total"],
+        "recommended": cat["recommended"],
+        "catalog": cat["catalog"],
+    }
+
+
+@app.get("/api/chains/{chain_id}/plugins/{slot_id}/schema")
+def api_plugin_slot_schema(chain_id: str, slot_id: str) -> Dict[str, Any]:
+    state = load_state()
+    chain = _find_chain(state.chains, chain_id)
+    slot = next((p for p in chain.plugins if p.id == slot_id), None)
+    if slot is None:
+        raise HTTPException(status_code=404, detail=f"Plugin slot '{slot_id}' not found")
+    return {
+        "chain_id": chain.id,
+        "slot": slot.model_dump(),
+        "schema": describe_plugin_slot(slot),
+    }
+
+
+@app.post("/api/chains/{chain_id}/plugins/{slot_id}/params")
+def api_update_plugin_params(chain_id: str, slot_id: str, payload: PluginParamsUpdate) -> Dict[str, Any]:
+    state = load_state()
+    chain = _find_chain(state.chains, chain_id)
+    slot = next((p for p in chain.plugins if p.id == slot_id), None)
+    if slot is None:
+        raise HTTPException(status_code=404, detail=f"Plugin slot '{slot_id}' not found")
+
+    if not isinstance(slot.params, dict):
+        slot.params = {}
+    for k, v in payload.params.items():
+        slot.params[k] = round(float(v), 4)
+    save_state(state)
+
+    live_res = apply_live_plugin_params(
+        chain,
+        slot_id=slot_id,
+        params_update=payload.params,
+        global_bypass=state.global_bypass,
+    )
+    return {
+        "chain_id": chain.id,
+        "slot_id": slot_id,
+        "params": slot.params,
+        **live_res,
     }
 
 

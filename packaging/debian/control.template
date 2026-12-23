@@ -1,0 +1,14 @@
+Package: pidsp
+Version: __VERSION__
+Section: sound
+Priority: optional
+Architecture: __ARCH__
+Maintainer: PiDSP Maintainers <pidsp@localhost>
+Depends: python3, python3-venv, python3-full, alsa-utils, iproute2, curl, tar
+Recommends: pipewire, wireplumber, pipewire-alsa, pipewire-pulse, dnsmasq, avahi-daemon, lsp-plugins-lv2, lsp-plugins-ladspa, calf-plugins, swh-plugins, tap-plugins, zam-plugins
+Description: PiDSP Multi-Chain USB Audio DSP Bridge & Interactive WebUI
+ Turns any Debian-based SBC (Raspberry Pi, DietPi, Armbian, Orange Pi, Radxa)
+ into a single-cable composite USB audio DSP bridge (UAC2 + CDC-NCM / UAC1)
+ with interactive PEQ graph, SoundID A/B/C loop finder, 7.1 Surround HRIRs
+ (IMAX, Atmos, full-range eSports), 8-channel live meters, bass-safe clip
+ protection, upward compressor, Global Safe Mode, and drag-and-drop assets.

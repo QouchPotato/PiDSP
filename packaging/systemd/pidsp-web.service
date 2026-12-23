@@ -1,0 +1,22 @@
+[Unit]
+Description=PiDSP Multi-Chain Audio DSP Control WebUI
+After=network-online.target pidsp-usb-gadget.service pidsp-pipewire.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/pidsp
+Environment=PIDSP_DATA_DIR=/var/lib/pidsp
+Environment=PIDSP_HOST=0.0.0.0
+Environment=PIDSP_PORT=80
+Environment=PIDSP_USB_MODE_SCRIPT=/usr/local/bin/pidsp-usb-mode.sh
+Environment=PIDSP_SYNC_SCRIPT=/usr/local/bin/pidsp-sync-services.py
+Environment=XDG_RUNTIME_DIR=/run/pidsp-audio
+Environment=LADSPA_PATH=/var/lib/pidsp/plugins/uploaded:/usr/lib/ladspa:/usr/lib/aarch64-linux-gnu/ladspa
+Environment=LV2_PATH=/var/lib/pidsp/plugins/bundles:/usr/lib/lv2:/usr/lib/aarch64-linux-gnu/lv2
+ExecStart=/opt/pidsp/venv/bin/python /opt/pidsp/pidsp_server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

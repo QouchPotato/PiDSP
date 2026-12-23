@@ -1,0 +1,14 @@
+[Unit]
+Description=PiDSP Composite USB Audio Gadget (ConfigFS UAC2+NCM / UAC1)
+After=sys-kernel-config.mount local-fs.target
+Wants=sys-kernel-config.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=PIDSP_DATA_DIR=/var/lib/pidsp
+ExecStart=/usr/local/bin/pidsp-usb-mode.sh pc --no-sync
+ExecStop=/usr/local/bin/pidsp-usb-mode.sh stop
+
+[Install]
+WantedBy=multi-user.target

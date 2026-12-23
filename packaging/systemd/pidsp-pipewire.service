@@ -1,0 +1,20 @@
+[Unit]
+Description=PiDSP Headless PipeWire Audio Server
+After=sound.target pidsp-usb-gadget.service
+Wants=sound.target
+
+[Service]
+Type=simple
+User=pidsp
+Group=audio
+RuntimeDirectory=pidsp-audio
+RuntimeDirectoryMode=0775
+Environment=XDG_RUNTIME_DIR=/run/pidsp-audio
+ExecStart=/usr/bin/pipewire
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

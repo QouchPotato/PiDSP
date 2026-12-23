@@ -1,0 +1,18 @@
+[Unit]
+Description=PiDSP Headless WirePlumber Session Manager
+After=pidsp-pipewire.service
+Requires=pidsp-pipewire.service
+
+[Service]
+Type=simple
+User=pidsp
+Group=audio
+Environment=XDG_RUNTIME_DIR=/run/pidsp-audio
+ExecStart=/usr/bin/wireplumber
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

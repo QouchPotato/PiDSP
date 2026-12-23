@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${1:-}" == "remove" || "${1:-}" == "deconfigure" ]]; then
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop pidsp-web.service pidsp-wireplumber.service pidsp-pipewire.service pidsp-usb-gadget.service 2>/dev/null || true
+    systemctl disable pidsp-web.service pidsp-wireplumber.service pidsp-pipewire.service pidsp-usb-gadget.service 2>/dev/null || true
+  fi
+fi
+
+exit 0

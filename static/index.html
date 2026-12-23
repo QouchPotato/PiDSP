@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PiDSP — Multi-Chain USB Audio DSP Bridge</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand">Pi<span>DSP</span></div>
+      <span class="version-pill" id="appVersionPill">v0.5.0</span>
+      <span class="env-pill" id="envPill">Loading…</span>
+    </div>
+    <div class="top-actions">
+      <span class="status-pill" id="statusBar">Initializing…</span>
+      <button type="button" id="deployPreviewBtn" class="btn btn-sm">Pi Deploy / .deb</button>
+      <button type="button" id="globalSafeModeBtn" class="btn" title="1024-sample drift-synced buffers, PipeWire 1024 quantum, performance CPU governor, reduced USB telemetry traffic &amp; 16-bit USB mode on rebind">Safe Mode: OFF</button>
+      <button type="button" id="globalBypassBtn" class="btn">Global Bypass: OFF</button>
+      <div class="segmented" role="group" aria-label="USB Mode">
+        <button type="button" id="usbPcBtn" class="seg-btn">PC Multi-IO (UAC2+NCM)</button>
+        <button type="button" id="usbPs5Btn" class="seg-btn">PS5 (UAC1)</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="chain-tabbar" aria-label="DSP Chain Tabs">
+    <div class="chain-tabs-scroll" id="chainTabsContainer">
+      <button type="button" id="overviewTabBtn" class="chain-tab active">
+        <span class="tab-icon">⇄</span>
+        <span>Routing &amp; Cables</span>
+      </button>
+      <div id="dynamicChainTabs" class="dynamic-chain-tabs"></div>
+    </div>
+    <button type="button" id="addChainBtn" class="btn btn-primary btn-sm add-chain-btn">+ Add Chain</button>
+  </nav>
+
+  <main class="workspace">
+    <!-- OVERVIEW: ROUTING & VIRTUAL CABLES -->
+    <section id="routingView" class="view active">
+      <div class="card patchbay-card">
+        <div class="card-header">
+          <div>
+            <h2>Signal Flow Patchbay</h2>
+            <p class="muted">Single USB cable to Windows exposing multiple virtual devices, routed through independent DSP chains or direct bypass.</p>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><span class="legend-line solid"></span>Active DSP</span>
+            <span class="legend-item"><span class="legend-line dashed"></span>Bypassed</span>
+          </div>
+        </div>
+        <div class="patchbay-wrap" id="patchbayWrap">
+          <svg id="patchbaySvg" class="patchbay-svg" aria-hidden="true"></svg>
+          <div class="patchbay-grid">
+            <div class="patch-col">
+              <div class="patch-col-title">Windows USB Host (Single Cable)</div>
+              <div id="patchLeftCol" class="patch-node-list"></div>
+            </div>
+            <div class="patch-col">
+              <div class="patch-col-title">DSP Chain Tabs</div>
+              <div id="patchCenterCol" class="patch-node-list"></div>
+            </div>
+            <div class="patch-col">
+              <div class="patch-col-title">Pi Audio Interfaces &amp; DACs</div>
+              <div id="patchRightCol" class="patch-node-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="overview-lower-grid">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>USB Gadget Endpoint Budget</h2>
+              <p class="muted">Estimated Raspberry Pi <code>dwc2</code> OTG isochronous/interrupt endpoints.</p>
+            </div>
+            <span class="badge" id="budgetBadge">Checking…</span>
+          </div>
+          <div class="budget-meters">
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>IN Endpoints (Pi → Windows)</span>
+                <span class="mono" id="budgetInLabel">0 / 8</span>
+              </div>
+              <div class="meter-track"><div id="budgetInFill" class="meter-fill"></div></div>
+            </div>
+            <div class="meter-row">
+              <div class="meter-label">
+                <span>OUT Endpoints (Windows → Pi)</span>
+                <span class="mono" id="budgetOutLabel">0 / 8</span>
+              </div>
+              <div class="meter-track"><div id="budgetOutFill" class="meter-fill"></div></div>
+            </div>
+          </div>
+          <p class="budget-hint" id="budgetHint"></p>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Virtual USB Cables</h2>
+              <p class="muted">Add or pack endpoints exposed over your single USB cable to Windows.</p>
+            </div>
+            <button type="button" id="addCableBtn" class="btn btn-primary btn-sm">+ Add Virtual Cable</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>On</th>
+                  <th>Endpoint Name</th>
+                  <th>Direction</th>
+                  <th>UAC Slot</th>
+                  <th>Ch / Rate</th>
+                  <th>Routed By</th>
+                  <th class="align-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="cablesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ACTIVE DSP CHAIN WORKSPACE -->
+    <section id="chainView" class="view">
+      <div class="card chain-header-card">
+        <div class="chain-title-row">
+          <div class="chain-identity">
+            <span class="color-dot lg" id="activeChainDot"></span>
+            <div>
+              <h2 id="activeChainName">Chain</h2>
+              <div class="chain-meta">
+                <span class="role-badge" id="activeChainRole">playback</span>
+                <span class="mono port-badge" id="activeChainPort">:1234</span>
+                <span class="status-chip" id="activeChainStateChip">DSP ACTIVE</span>
+              </div>
+            </div>
+          </div>
+          <div class="chain-actions">
+            <button type="button" id="chainBypassBtn" class="btn">Bypass Chain</button>
+            <button type="button" id="chainEditBtn" class="btn">Edit</button>
+            <button type="button" id="chainYamlBtn" class="btn">YAML</button>
+            <button type="button" id="chainDuplicateBtn" class="btn">Duplicate</button>
+            <button type="button" id="chainDeleteBtn" class="btn btn-danger">Delete</button>
+          </div>
+        </div>
+
+        <div class="signal-strip">
+          <div class="signal-box">
+            <label for="chainInputSelect">Input Source</label>
+            <select id="chainInputSelect"></select>
+            <div class="channel-row">
+              <span>Channels</span>
+              <input type="text" id="chainInputChannels" class="mono compact-input" placeholder="0,1" />
+            </div>
+          </div>
+
+          <div class="signal-arrow" aria-hidden="true">→</div>
+
+          <button type="button" id="centerDspBlock" class="signal-center">
+            <span class="center-kicker" id="centerDspTitle">DSP ACTIVE</span>
+            <span class="center-sub" id="centerDspSub">Click to bypass chain</span>
+          </button>
+
+          <div class="signal-rate-box">
+            <label for="chainSampleRate">Rate</label>
+            <select id="chainSampleRate" class="mono"></select>
+          </div>
+
+          <div class="signal-arrow" aria-hidden="true">→</div>
+
+          <div class="signal-box">
+            <label for="chainOutputSelect">Output Target</label>
+            <select id="chainOutputSelect"></select>
+            <div class="channel-row">
+              <span>Channels</span>
+              <input type="text" id="chainOutputChannels" class="mono compact-input" placeholder="0,1" />
+            </div>
+          </div>
+        </div>
+
+        <!-- LIVE AUDIO LEVEL METER & LATENCY MONITOR -->
+        <div class="telemetry-strip" id="telemetryStrip">
+          <div class="meters-col">
+            <div class="meter-head">
+              <span class="telemetry-title">Live Levels</span>
+              <div class="btn-row" style="gap:6px;">
+                <span class="badge ok hidden" id="telSafeModeBadge">SAFE MODE</span>
+                <span class="badge accent hidden" id="telUpcompBadge">UPCOMP ON</span>
+                <span class="badge ok hidden" id="telProtectBadge">CLIP SAFE</span>
+                <span class="badge mono" id="telStateBadge">OFFLINE</span>
+                <span class="badge danger hidden" id="telClipBadge">CLIP 0</span>
+              </div>
+            </div>
+            <div class="vu-section">
+              <div class="vu-section-label" id="vuInputHeading">INPUT</div>
+              <div id="vuInputMeters" class="vu-grid"></div>
+            </div>
+            <div class="vu-section">
+              <div class="vu-section-label" id="vuOutputHeading">OUTPUT</div>
+              <div id="vuOutputMeters" class="vu-grid"></div>
+            </div>
+          </div>
+
+          <div class="latency-col">
+            <div class="meter-head">
+              <span class="telemetry-title">Latency &amp; DSP Load</span>
+              <label class="inline-check" style="gap:6px;">
+                <span class="muted small">Chunksize</span>
+                <select id="chainChunksizeSelect" class="mono compact-select">
+                  <option value="128">128</option>
+                  <option value="256">256</option>
+                  <option value="512" selected>512</option>
+                  <option value="1024">1024</option>
+                </select>
+              </label>
+            </div>
+            <div class="tel-stats-grid">
+              <div class="tel-stat">
+                <span class="tel-stat-label">Total Est. Latency</span>
+                <strong class="mono tel-stat-val" id="telTotalLatency">-- ms</strong>
+              </div>
+              <div class="tel-stat">
+                <span class="tel-stat-label">Chunk / Buffer</span>
+                <strong class="mono tel-stat-val sm" id="telChunkBuffer">-- / -- ms</strong>
+              </div>
+              <div class="tel-stat">
+                <span class="tel-stat-label">DSP Load</span>
+                <strong class="mono tel-stat-val sm" id="telLoad">-- %</strong>
+              </div>
+              <div class="tel-stat">
+                <span class="tel-stat-label">Rate Adjust</span>
+                <strong class="mono tel-stat-val sm" id="telRateAdj">1.0000x</strong>
+              </div>
+            </div>
+            <div class="dynamics-toggles">
+              <button type="button" id="chainClipProtectBtn" class="dyn-toggle-btn clip" aria-pressed="false">
+                <span class="dyn-toggle-top">
+                  <span class="dyn-toggle-name">Clip Protection</span>
+                  <span class="toggle-switch" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                </span>
+                <span class="dyn-toggle-sub">Bass-safe soft-clip · <span id="clipProtectStateText">OFF</span></span>
+              </button>
+              <button type="button" id="chainUpwardCompBtn" class="dyn-toggle-btn upcomp" aria-pressed="false">
+                <span class="dyn-toggle-top">
+                  <span class="dyn-toggle-name">Upward Compressor</span>
+                  <span class="toggle-switch" aria-hidden="true"><span class="toggle-thumb"></span></span>
+                </span>
+                <span class="dyn-toggle-sub">Boosts quiet audio · <span id="upwardCompStateText">OFF</span></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="subtab-bar" role="tablist" aria-label="Chain Sections">
+        <button type="button" class="subtab active" data-subtab="eq">EQ &amp; Tone</button>
+        <button type="button" class="subtab" data-subtab="soundid">SoundID</button>
+        <button type="button" class="subtab" data-subtab="plugins">Plugins &amp; FX</button>
+        <button type="button" class="subtab" data-subtab="spatial">Spatial &amp; HRIR</button>
+      </div>
+
+      <!-- SUBTAB: EQ & TONE -->
+      <div id="subtab-eq" class="subpanel active">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Interactive Parametric EQ</h3>
+              <p class="muted">Drag nodes for Freq/Gain · Scroll wheel or Shift+drag for Q · Double-click empty graph to add a band · Double-click node to reset.</p>
+            </div>
+            <div class="btn-row">
+              <span class="badge mono" id="peqHeadroomBadge">Peak 0.0 dB</span>
+              <button type="button" id="peqRangeToggleBtn" class="btn btn-sm">±18 dB</button>
+              <button type="button" id="peqOverlayToggleBtn" class="btn btn-sm">Total Curve: ON</button>
+              <button type="button" id="autoPreampBtn" class="btn btn-sm">Auto Preamp</button>
+              <button type="button" id="autoEqBtn" class="btn btn-sm">AutoEQ I/O</button>
+              <button type="button" id="addBandBtn" class="btn btn-primary btn-sm">+ Add Band</button>
+              <button type="button" id="resetPeqBtn" class="btn btn-sm">Reset Flat</button>
+            </div>
+          </div>
+
+          <div class="peq-canvas-wrap">
+            <canvas id="peqCanvas" class="peq-canvas"></canvas>
+          </div>
+
+          <!-- Selected Band Inspector -->
+          <div id="peqInspector" class="peq-inspector">
+            <div class="inspector-top">
+              <div class="inspector-title">
+                <span class="color-dot" id="inspColorDot"></span>
+                <strong id="inspBandTitle">Band 1</strong>
+                <label class="inline-check"><input type="checkbox" id="inspEnabledCheck" checked /> Enabled</label>
+              </div>
+              <div class="type-pills" id="inspTypePills">
+                <button type="button" class="type-pill" data-ftype="Peaking">PK</button>
+                <button type="button" class="type-pill" data-ftype="Lowshelf">LS</button>
+                <button type="button" class="type-pill" data-ftype="Highshelf">HS</button>
+                <button type="button" class="type-pill" data-ftype="Highpass">HP</button>
+                <button type="button" class="type-pill" data-ftype="Lowpass">LP</button>
+                <button type="button" class="type-pill" data-ftype="Bandpass">BP</button>
+                <button type="button" class="type-pill" data-ftype="Notch">NT</button>
+              </div>
+              <button type="button" id="inspDeleteBtn" class="btn btn-xs btn-danger">Remove Band</button>
+            </div>
+            <div class="inspector-sliders">
+              <div class="insp-ctrl">
+                <div class="insp-ctrl-head">
+                  <label for="inspFreqSlider">Frequency (Hz)</label>
+                  <input type="number" id="inspFreqNum" class="mono compact-input" min="20" max="20000" step="1" />
+                </div>
+                <input type="range" id="inspFreqSlider" min="0" max="1000" step="1" />
+              </div>
+              <div class="insp-ctrl">
+                <div class="insp-ctrl-head">
+                  <label for="inspGainSlider">Gain (dB)</label>
+                  <input type="number" id="inspGainNum" class="mono compact-input" min="-24" max="24" step="0.5" />
+                </div>
+                <input type="range" id="inspGainSlider" min="-24" max="24" step="0.1" />
+              </div>
+              <div class="insp-ctrl">
+                <div class="insp-ctrl-head">
+                  <label for="inspQSlider">Q Factor</label>
+                  <input type="number" id="inspQNum" class="mono compact-input" min="0.1" max="20" step="0.05" />
+                </div>
+                <input type="range" id="inspQSlider" min="0" max="1000" step="1" />
+              </div>
+            </div>
+          </div>
+
+          <div class="table-wrap" style="margin-top:14px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>On</th>
+                  <th>Type</th>
+                  <th>Freq (Hz)</th>
+                  <th>Gain (dB)</th>
+                  <th>Q</th>
+                  <th class="align-right">Remove</th>
+                </tr>
+              </thead>
+              <tbody id="peqTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Headroom, Volume &amp; Dynamic Loudness</h3>
+              <p class="muted">ISO 226-inspired bass/treble compensation for quiet listening.</p>
+            </div>
+            <span class="badge mono" id="loudnessReadout">Bass +0.0 dB / Treble +0.0 dB</span>
+          </div>
+          <div class="slider-grid">
+            <div class="slider-block">
+              <div class="slider-label">
+                <label for="chainPreampSlider">Safety Preamp</label>
+                <span class="mono" id="chainPreampLabel">-4.0 dB</span>
+              </div>
+              <input type="range" id="chainPreampSlider" min="-24" max="12" step="0.5" value="-4" />
+            </div>
+            <div class="slider-block">
+              <div class="slider-label">
+                <label for="chainVolumeSlider">Chain Volume</label>
+                <span class="mono" id="chainVolumeLabel">65%</span>
+              </div>
+              <input type="range" id="chainVolumeSlider" min="0" max="100" step="1" value="65" />
+            </div>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="chainLoudnessCheck" />
+            <span>Enable ISO 226 Dynamic Loudness Compensation on this chain</span>
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Quick Sound Presets</h3>
+              <p class="muted">Per-chain starting curve layered with your PEQ and dynamic loudness.</p>
+            </div>
+          </div>
+          <div class="preset-grid" id="chainPresetGrid"></div>
+        </div>
+      </div>
+
+      <!-- SUBTAB: SOUNDID -->
+      <div id="subtab-soundid" class="subpanel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Interactive SoundID Preference Finder</h3>
+              <p class="muted">Drop your own track, drag the loop window, and audition 5 blind A/B/C EQ rounds. Results commit directly as editable PEQ bands.</p>
+            </div>
+            <label class="inline-check">
+              <input type="checkbox" id="sidBlindToggle" checked />
+              <span>Blind Mode (hide dB &amp; shuffle)</span>
+            </label>
+          </div>
+
+          <div id="sidDropZone" class="drop-zone">
+            <div class="drop-zone-content">
+              <strong>Drop an audio file here</strong> <span class="muted">(.wav, .mp3, .flac, .ogg, .m4a — decoded locally in your browser)</span>
+              <div class="btn-row" style="justify-content:center; margin-top:10px;">
+                <label class="btn btn-sm btn-primary file-btn">
+                  Choose Local File
+                  <input type="file" id="sidFileInput" accept="audio/*,.flac,.wav,.mp3,.ogg,.m4a" hidden />
+                </label>
+                <button type="button" id="sidBuiltInBtn" class="btn btn-sm">Use Built-in Reference Loop</button>
+                <label class="btn btn-sm file-btn">
+                  Save Track to Pi
+                  <input type="file" id="sidSaveSampleInput" accept="audio/*,.flac,.wav,.mp3,.ogg,.m4a" hidden />
+                </label>
+              </div>
+              <div id="sidSamplesBar" class="samples-bar"></div>
+            </div>
+          </div>
+
+          <div class="sid-transport">
+            <button type="button" id="sidPlayBtn" class="btn btn-primary">▶ Play Loop</button>
+            <div class="sid-track-meta">
+              <strong id="sidTrackLabel">No track loaded yet (click Play for built-in loop)</strong>
+              <span class="mono muted small" id="sidLoopRangeLabel">0:00.0 → 0:08.0 (8.0s)</span>
+            </div>
+            <div class="sid-vol">
+              <span class="muted small">Vol <span class="mono" id="sidVolLabel">72%</span></span>
+              <input type="range" id="sidVolSlider" min="0" max="100" value="72" />
+            </div>
+          </div>
+
+          <div class="sid-wave-wrap">
+            <canvas id="sidWaveCanvas" class="sid-wave-canvas"></canvas>
+          </div>
+
+          <!-- Active Wizard Round -->
+          <div id="sidWizardPanel" class="sid-wizard">
+            <div class="sid-round-head">
+              <div>
+                <span class="badge" id="sidStepBadge">Round 1 / 5</span>
+                <h3 id="sidRoundTitle" style="margin-top:6px;">Sub-Bass Weight</h3>
+                <p class="muted" id="sidRoundDesc"></p>
+              </div>
+              <button type="button" id="sidRestartBtn" class="btn btn-sm">Restart</button>
+            </div>
+            <div id="sidChoiceGrid" class="sid-choice-grid"></div>
+            <div class="sid-wizard-footer">
+              <button type="button" id="sidPrevBtn" class="btn">← Back</button>
+              <button type="button" id="sidChooseBtn" class="btn btn-primary">Keep Selected &amp; Next →</button>
+            </div>
+          </div>
+
+          <!-- Completed Result Panel -->
+          <div id="sidResultPanel" class="sid-result hidden">
+            <div class="card-header">
+              <div>
+                <h3>Your SoundID Preference Curve</h3>
+                <p class="muted">Compare Original vs My SoundID live, then send these bands to the visual PEQ editor.</p>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="sidResultBypassBtn" class="btn">Bypass: OFF (My SoundID)</button>
+                <button type="button" id="sidResultRestartBtn" class="btn btn-sm">Retake Test</button>
+              </div>
+            </div>
+            <canvas id="sidResultCurveCanvas" class="sid-mini-curve"></canvas>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table class="data-table">
+                <thead>
+                  <tr><th>#</th><th>Band</th><th>Type</th><th>Freq</th><th>Gain</th><th>Q</th></tr>
+                </thead>
+                <tbody id="sidResultTableBody"></tbody>
+              </table>
+            </div>
+            <div class="sid-apply-bar">
+              <select id="sidApplyMode" style="width:auto; min-width:220px;">
+                <option value="replace">Replace current chain PEQ bands</option>
+                <option value="merge">Append to current chain PEQ bands</option>
+              </select>
+              <button type="button" id="sidApplyBtn" class="btn btn-primary">Apply to Chain PEQ &amp; Open Visual Editor →</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Quick Tilt Presets</h3>
+              <p class="muted">Instant tonal tilt layered without modifying your PEQ bands (automatically reset to Balanced when committing a SoundID test).</p>
+            </div>
+          </div>
+          <div class="preset-grid" id="chainPrefGrid"></div>
+        </div>
+      </div>
+
+      <!-- SUBTAB: PLUGINS & FX -->
+      <div id="subtab-plugins" class="subpanel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Processing Strip (Plugins &amp; FX)</h3>
+              <p class="muted">Ordered LADSPA / LV2 / CamillaDSP slots active on this chain.</p>
+            </div>
+            <button type="button" id="addPluginBtn" class="btn btn-primary btn-sm">+ Add Custom Slot</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>On</th>
+                  <th>Plugin</th>
+                  <th>Type</th>
+                  <th>URI / File &amp; Detail</th>
+                  <th class="align-right">Order / Remove</th>
+                </tr>
+              </thead>
+              <tbody id="pluginsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Dev Plugin Drop-In &amp; Library</h3>
+              <p class="muted">Drop <code>.so</code>, <code>.zip</code> / <code>.tar.gz</code> LV2 bundles, or <code>.yaml</code>/<code>.json</code> CamillaDSP modules to test now and bundle into the <code>.deb</code> later.</p>
+            </div>
+          </div>
+          <div id="pluginDropZone" class="drop-zone">
+            <div class="drop-zone-content">
+              <strong>Drop plugin file or bundle archive here</strong>
+              <div class="plugin-upload-row">
+                <input type="text" id="pluginUploadName" placeholder="Optional display name" style="max-width:200px;" />
+                <select id="pluginUploadType" style="max-width:150px;">
+                  <option value="">Auto-detect</option>
+                  <option value="ladspa">LADSPA</option>
+                  <option value="lv2">LV2</option>
+                  <option value="camilla">CamillaDSP</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <label class="btn btn-sm btn-primary file-btn">
+                  Upload Plugin
+                  <input type="file" id="pluginFileInput" accept=".so,.zip,.gz,.tgz,.yml,.yaml,.json" hidden />
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <h4 class="section-subtitle">Uploaded Dev Plugins</h4>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Name</th><th>Type</th><th>Path / Detail</th><th>Size</th><th class="align-right">Actions</th></tr>
+              </thead>
+              <tbody id="uploadedPluginsBody"></tbody>
+            </table>
+          </div>
+
+          <h4 class="section-subtitle" style="margin-top:16px;">System Plugins Detected on Pi</h4>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr><th>Name</th><th>Type</th><th>Path</th><th class="align-right">Attach</th></tr>
+              </thead>
+              <tbody id="systemPluginsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUBTAB: SPATIAL & HRIR -->
+      <div id="subtab-spatial" class="subpanel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>HeSuVi 7.1 HRIR Convolution</h3>
+              <p class="muted">Select a binaural impulse response (<code>.wav</code> / <code>.flac</code>) for this chain and verify headroom.</p>
+            </div>
+          </div>
+          <div class="form-grid two-col">
+            <div class="field">
+              <label for="chainHrirSelect">Active HRIR File</label>
+              <select id="chainHrirSelect"></select>
+            </div>
+            <div class="field">
+              <label for="spatialPreampSlider">Headroom Preamp (<span class="mono" id="spatialPreampLabel">-4.0 dB</span>)</label>
+              <input type="range" id="spatialPreampSlider" min="-24" max="12" step="0.5" value="-4" />
+              <span class="muted small" id="headroomHint">Recommended -3 dB to -6 dB when convolution is active.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>HRIR Drop-In Library</h3>
+              <p class="muted">Drop your own HeSuVi / SOFA-rendered <code>.wav</code> or <code>.flac</code> HRIR files. Later bundled directly into the <code>.deb</code> installer.</p>
+            </div>
+          </div>
+          <div id="hrirDropZone" class="drop-zone">
+            <div class="drop-zone-content">
+              <strong>Drop HRIR .wav / .flac files here</strong>
+              <div class="btn-row" style="justify-content:center; margin-top:10px;">
+                <label class="btn btn-sm btn-primary file-btn">
+                  Upload HRIR File
+                  <input type="file" id="hrirFileInput" accept=".wav,.flac" multiple hidden />
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="table-wrap" style="margin-top:12px;">
+            <table class="data-table">
+              <thead>
+                <tr><th>Filename</th><th>Format</th><th>Channels</th><th>Rate</th><th>Duration</th><th>Size</th><th class="align-right">Actions</th></tr>
+              </thead>
+              <tbody id="hrirLibraryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: CHAIN CREATE / EDIT -->
+  <div id="chainModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="chainModalTitle">
+    <div class="modal-backdrop" data-close-modal="chainModal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="chainModalTitle">Add DSP Chain</h3>
+        <button type="button" class="icon-btn" data-close-modal="chainModal" aria-label="Close">×</button>
+      </div>
+      <form id="chainForm" class="modal-body">
+        <input type="hidden" id="chainFormId" />
+        <div class="form-grid two-col">
+          <div class="field">
+            <label for="chainFormName">Chain Name</label>
+            <input type="text" id="chainFormName" required maxlength="64" placeholder="e.g. Game Audio Out" />
+          </div>
+          <div class="field">
+            <label for="chainFormRole">Role</label>
+            <select id="chainFormRole">
+              <option value="playback">Playback (Output)</option>
+              <option value="microphone">Microphone (Input)</option>
+              <option value="aux">Aux / Utility</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="chainFormColor">Tab Color</label>
+            <input type="color" id="chainFormColor" value="#4da3ff" />
+          </div>
+          <div class="field">
+            <label for="chainFormRate">Sample Rate</label>
+            <select id="chainFormRate">
+              <option value="44100">44100 Hz</option>
+              <option value="48000" selected>48000 Hz</option>
+              <option value="96000">96000 Hz</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="chainFormInput">Input Source</label>
+            <select id="chainFormInput"></select>
+          </div>
+          <div class="field">
+            <label for="chainFormOutput">Output Target</label>
+            <select id="chainFormOutput"></select>
+          </div>
+          <div class="field">
+            <label for="chainFormInCh">Input Channels (comma-sep)</label>
+            <input type="text" id="chainFormInCh" class="mono" value="0,1" />
+          </div>
+          <div class="field">
+            <label for="chainFormOutCh">Output Channels (comma-sep)</label>
+            <input type="text" id="chainFormOutCh" class="mono" value="0,1" />
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="chainFormBypass" />
+          <span>Start in direct bypass mode (pass-through with zero DSP filters)</span>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="chainModal">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="chainFormSubmit">Create Chain</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: VIRTUAL CABLE CREATE / EDIT -->
+  <div id="cableModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="cableModalTitle">
+    <div class="modal-backdrop" data-close-modal="cableModal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="cableModalTitle">Add Virtual USB Cable</h3>
+        <button type="button" class="icon-btn" data-close-modal="cableModal" aria-label="Close">×</button>
+      </div>
+      <form id="cableForm" class="modal-body">
+        <input type="hidden" id="cableFormId" />
+        <div class="form-grid two-col">
+          <div class="field">
+            <label for="cableFormName">Windows Endpoint Name</label>
+            <input type="text" id="cableFormName" required maxlength="64" placeholder="e.g. PiDSP Music" />
+          </div>
+          <div class="field">
+            <label for="cableFormDirection">Direction</label>
+            <select id="cableFormDirection">
+              <option value="from_host">Windows Playback → Pi Input</option>
+              <option value="to_host">Pi Output → Windows Recording (Mic)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cableFormFunction">UAC2 Function Slot</label>
+            <input type="text" id="cableFormFunction" class="mono" required maxlength="32" value="uac2.0" placeholder="uac2.0" />
+          </div>
+          <div class="field">
+            <label for="cableFormOffset">Channel Offset</label>
+            <input type="number" id="cableFormOffset" class="mono" min="0" max="16" value="0" />
+          </div>
+          <div class="field">
+            <label for="cableFormChannels">Channels</label>
+            <select id="cableFormChannels" class="mono">
+              <option value="1">1 (Mono)</option>
+              <option value="2" selected>2 (Stereo)</option>
+              <option value="6">6 (5.1 Surround)</option>
+              <option value="8">8 (7.1 Surround)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cableFormRate">Sample Rate</label>
+            <select id="cableFormRate">
+              <option value="44100">44100 Hz</option>
+              <option value="48000" selected>48000 Hz</option>
+              <option value="96000">96000 Hz</option>
+            </select>
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="cableFormEnabled" checked />
+          <span>Enable virtual cable endpoint</span>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="cableModal">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="cableFormSubmit">Save Cable</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD PLUGIN SLOT -->
+  <div id="pluginModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pluginModalTitle">
+    <div class="modal-backdrop" data-close-modal="pluginModal"></div>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="pluginModalTitle">Add Plugin Slot</h3>
+        <button type="button" class="icon-btn" data-close-modal="pluginModal" aria-label="Close">×</button>
+      </div>
+      <form id="pluginForm" class="modal-body">
+        <div class="form-grid two-col">
+          <div class="field">
+            <label for="pluginFormName">Display Name</label>
+            <input type="text" id="pluginFormName" required maxlength="64" placeholder="e.g. LSP Compressor" />
+          </div>
+          <div class="field">
+            <label for="pluginFormType">Plugin Format</label>
+            <select id="pluginFormType">
+              <option value="ladspa">LADSPA</option>
+              <option value="lv2">LV2</option>
+              <option value="camilla">CamillaDSP Built-in</option>
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="pluginFormUri">URI or Filename</label>
+          <input type="text" id="pluginFormUri" class="mono" placeholder="librnnoise_ladspa.so or LV2 URI" />
+        </div>
+        <div class="field">
+          <label for="pluginFormDetail">Notes / Parameter Summary</label>
+          <input type="text" id="pluginFormDetail" placeholder="e.g. 3.5:1 vocal leveling" />
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn" data-close-modal="pluginModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add Slot</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: AUTOEQ IMPORT / EXPORT -->
+  <div id="autoEqModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="autoEqModalTitle">
+    <div class="modal-backdrop" data-close-modal="autoEqModal"></div>
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="autoEqModalTitle">AutoEQ / EqualizerAPO Import &amp; Export</h3>
+        <button type="button" class="icon-btn" data-close-modal="autoEqModal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted" style="margin-bottom:8px;">Paste EqualizerAPO / AutoEQ filter lines to import onto the active chain, or copy the current chain export.</p>
+        <textarea id="autoEqTextarea" class="code-textarea mono" rows="12"></textarea>
+        <div class="modal-footer">
+          <button type="button" id="copyAutoEqBtn" class="btn">Copy Text</button>
+          <button type="button" class="btn" data-close-modal="autoEqModal">Close</button>
+          <button type="button" id="importAutoEqBtn" class="btn btn-primary">Import Into Chain</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CAMILLADSP YAML INSPECTOR -->
+  <div id="yamlModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="yamlModalTitle">
+    <div class="modal-backdrop" data-close-modal="yamlModal"></div>
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="yamlModalTitle">CamillaDSP YAML Config</h3>
+        <div class="btn-row">
+          <button type="button" id="copyYamlBtn" class="btn btn-sm">Copy YAML</button>
+          <button type="button" class="icon-btn" data-close-modal="yamlModal" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <pre id="yamlCode" class="code-block mono"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PI DEPLOY & .DEB PREVIEW -->
+  <div id="deployModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="deployModalTitle">
+    <div class="modal-backdrop" data-close-modal="deployModal"></div>
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3 id="deployModalTitle">Raspberry Pi 5 Deploy &amp; .deb Package Preview</h3>
+        <button type="button" class="icon-btn" data-close-modal="deployModal" aria-label="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="deploySummaryBadges" class="btn-row" style="margin-bottom:12px;"></div>
+        <div class="btn-row" style="margin-bottom:12px;">
+          <button type="button" id="applyRoutingBtn" class="btn btn-primary btn-sm">Apply Live Audio Routing</button>
+          <button type="button" id="applyRoutingUsbBtn" class="btn btn-sm">Apply Routing + Rebind USB</button>
+        </div>
+        <pre id="applyRoutingLog" class="code-block mono hidden" style="max-height:120px; margin-bottom:12px;"></pre>
+        <h4 class="section-subtitle">1. Build &amp; Install Easy .deb Package (on Pi / Debian)</h4>
+        <pre id="deployBuildCmds" class="code-block mono" style="max-height:110px;"></pre>
+        <h4 class="section-subtitle" style="margin-top:14px;">2. ConfigFS USB Gadget Layout (<code>pidsp-usb-mode.sh</code>)</h4>
+        <pre id="deployGadgetCode" class="code-block mono" style="max-height:220px;"></pre>
+        <h4 class="section-subtitle" style="margin-top:14px;">3. PipeWire Virtual USB Graph (<code>99-pidsp.conf</code>)</h4>
+        <pre id="deployPipewireCode" class="code-block mono" style="max-height:180px;"></pre>
+        <h4 class="section-subtitle" style="margin-top:14px;">4. Per-Chain Systemd Units</h4>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>Chain</th><th>Systemd Unit</th><th>Config Path</th><th>Port</th><th>Status</th></tr></thead>
+            <tbody id="deployChainsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/peq_graph.js"></script>
+  <script src="/static/soundid.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

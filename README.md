@@ -1,2 +1,104 @@
-# PiDSP
-Multi-chain USB Audio DSP Bridge &amp; Interactive WebUI for Debian SBCs (CamillaDSP + PipeWire + UAC2/NCM)
+# PiDSP — Multi-Chain USB Audio DSP Bridge
+
+PiDSP turns any **Debian-based SBC** (Raspberry Pi 4 / 5 / Zero 2 W, DietPi, Armbian, Orange Pi, Radxa, Debian Bookworm/Trixie on `arm64`, `armhf`, or `amd64`) into a single-cable composite USB audio DSP bridge. Connect **one USB data cable** to your Windows PC to expose multiple virtual playback and recording endpoints routed through independent **CamillaDSP** chains to your USB DACs and audio interfaces — plus an offline WebUI over the same cable.
+
+## Features (v0.5.0)
+- **5 Virtual USB Audio Endpoints Over One Cable** (`UAC2 + CDC-NCM` for PC, `UAC1` for PS5):
+  - `PiDSP Desktop` (2ch playback)
+  - `PiDSP Discord` (2ch playback)
+  - `Surround Sound` (8ch **7.1 Surround**, standard USB mask `0x063F`)
+  - `PiDSP Discord Mic` (2ch processed microphone)
+  - `PiDSP Raw Mic` (2ch bypassed microphone)
+- **Multi-Chain Routing Tabs & Live SVG Patchbay**: Create, duplicate, edit, or bypass independent DSP chains per route, manage virtual USB cables, and track the USB gadget endpoint budget. Zero-loopback direct PipeWire routing — multiple chains targeting the same DAC mix automatically in 32-bit float.
+- **Interactive Visual PEQ Graph**: Exact RBJ/CamillaDSP biquad response curves for all 7 filter types (`Peaking`, `Lowshelf`, `Highshelf`, `Highpass`, `Lowpass`, `Bandpass`, `Notch`), draggable nodes, scroll-to-Q, double-click add/reset, headroom/clipping indicator, Auto Preamp, and AutoEQ / EqualizerAPO Import & Export.
+- **Physics-Based 7.1 HeSuVi HRIRs (Built-In)**:
+  - `IMAX_Theater_7.1.wav` — steep-rake cinema hall (`RT60 ~0.55 s`)
+  - `Atmos_Theater_7.1.wav` — reference theater with overhead height cues (`RT60 ~0.42 s`)
+  - `eSports_7.1.wav` — dry control room (`RT60 ~0.11 s`) with sharp 360° directionality and **full-range flat** tonal balance (no bass cut)
+- **8-Channel Live Level Meters & Latency Monitor**: Dynamic per-channel meters (`FL, FR, FC, LFE, RL, RR, SL, SR` on 7.1 chains) with peak hold, DSP load, buffer/chunk latency, rate-adjust readout, and selectable chunksize.
+- **Dynamics Toggles**:
+  - **Clip Protection** — bass-safe 3-stage protection (22 Hz subsonic guard, 12 ms slow-attack linked compressor, warm soft-clip limiter) that prevents clipping without flattening bass boom.
+  - **Upward Compressor** — zero-latency parallel upward compression with a `-64 dB` wet-path noise gate so quiet game details get lifted without boosting silence or squashing loud transients.
+- **Global Safe Mode**: One-click top-bar toggle for rock-solid single-cable USB 2.0 stability (`1024`-sample drift-synced `AsyncPoly` buffers, `48 kHz` cap, PipeWire `1024` quantum, `performance` CPU governor, reduced USB telemetry polling, and optional 16-bit USB mode on rebind).
+- **SoundID Preference Finder**: Drop any audio file (`.wav`, `.mp3`, `.flac`, `.ogg`, `.m4a`) or use the built-in reference loop, drag a waveform loop window, run 5 blind A/B/C EQ rounds, and commit the editable bands straight into the active chain's PEQ.
+- **Drag-and-Drop HRIR & Plugin Manager**: Upload `.wav`/`.flac` HRIRs, `.so` LADSPA plugins, `.zip`/`.tar.gz` LV2 bundles, or `.yml`/`.json` CamillaDSP modules directly from the WebUI. Automatically installs native ARM64/Debian studio plugin suites (`lsp-plugins`, `calf-plugins`, `swh-plugins`, `tap-plugins`, `zam-plugins`) when available.
+- **Zero-Dependency Native CamillaDSP Client**: Built-in pure-Python RFC 6455 WebSocket client (`_CamillaWS`) tested with **CamillaDSP 4.1.3**.
+
+---
+
+## Quick Install (Any Debian-Based SBC)
+
+### Option 1: One-Line Installer (Recommended)
+```bash
+curl -fsSL https://raw.githubusercontent.com/QouchPotato/PiDSP/main/install.sh | sudo bash
+```
+
+### Option 2: Git Clone
+```bash
+git clone https://github.com/QouchPotato/PiDSP.git
+cd PiDSP
+chmod +x install.sh setup-pi.sh
+sudo ./install.sh
+```
+
+### Option 3: Prebuilt `.deb` Package (ARM64)
+Download `pidsp_0.5.0_arm64.deb` from the [GitHub Releases](https://github.com/QouchPotato/PiDSP/releases) page, then run:
+```bash
+sudo apt install ./pidsp_0.5.0_arm64.deb
+```
+
+### Build Your Own `.deb` (`arm64` / `armhf` / `amd64`)
+```bash
+chmod +x packaging/build-deb.sh packaging/scripts/* packaging/debian/postinst packaging/debian/prerm
+./packaging/build-deb.sh arm64
+# Optional: also bundle HRIRs & plugins already in /var/lib/pidsp
+./packaging/build-deb.sh arm64 --include-system-assets
+```
+
+All installers use a PEP 668 compliant virtual environment at `/opt/pidsp/venv`, so they work cleanly on Debian Bookworm, Debian Trixie, DietPi, Raspberry Pi OS, and Armbian.
+
+---
+
+## Enabling USB OTG Peripheral Mode
+
+Your SBC's USB-C / OTG port must expose a USB Device Controller under `/sys/class/udc`.
+
+- **Raspberry Pi 4 / 5 / Zero 2 W**: `setup-pi.sh` automatically configures `dtoverlay=dwc2,dr_mode=peripheral` in `/boot/firmware/config.txt` (or `/boot/config.txt`) and comments out conflicting `otg_mode=1`. Reboot once after setup.
+- **Orange Pi / Radxa / Armbian / Other Debian SBCs**: Enable the USB OTG / peripheral device-tree overlay for your board (e.g. via `armbian-config` or `/boot/armbianEnv.txt`), ensure `libcomposite` is loaded, reboot, and confirm an entry appears in `/sys/class/udc`.
+
+---
+
+## Windows Setup (Single USB Cable)
+
+1. Plug a **data-capable USB cable** from the SBC's USB OTG/USB-C port into your Windows PC.
+2. Windows 10/11 binds `usbaudio2.sys` and `UsbNcm.sys` automatically — **no driver install required**.
+3. Open the offline WebUI directly over the USB cable:
+   - `http://10.55.0.1/`
+   - `http://pidsp.usb/`
+   - `http://pidsp.local/`
+4. To configure 7.1 virtual surround: open **Windows Sound Control Panel (`mmsys.cpl`) → `Surround Sound` → Configure → 7.1 Surround**.
+
+> **About ASIO:** ASIO is a Windows-only user-space API, so ASIO drivers do not run on Debian/Linux. For Windows DAWs that require ASIO, install **FlexASIO** (open-source) wrapping WASAPI Exclusive on the PiDSP endpoints.
+
+---
+
+## Diagnostics
+
+Run anytime on the SBC:
+```bash
+sudo pidsp-doctor.sh
+```
+This checks the USB OTG overlay & `/sys/class/udc`, `usb0` network/DHCP/mDNS, CamillaDSP binary, ALSA playback/capture devices, active ConfigFS UAC2 masks, systemd services, PipeWire/WirePlumber graph, `/etc/asound.conf` aliases, and live CamillaDSP WebSocket connections.
+
+---
+
+## Local Development Preview (Windows / macOS / Linux)
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python pidsp_server.py
+```
+Runs in simulated-device dev preview on `http://127.0.0.1:8080/` (or port `80` when run as root; override with `PIDSP_PORT`).
+
+## License
+MIT — see [LICENSE](LICENSE).

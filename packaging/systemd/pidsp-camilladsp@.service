@@ -1,0 +1,19 @@
+[Unit]
+Description=PiDSP CamillaDSP Chain Instance (%i)
+After=sound.target pidsp-usb-gadget.service pidsp-pipewire.service pidsp-wireplumber.service
+Wants=pidsp-pipewire.service pidsp-wireplumber.service
+
+[Service]
+Type=simple
+User=pidsp
+Group=audio
+Environment=XDG_RUNTIME_DIR=/run/pidsp-audio
+EnvironmentFile=/etc/pidsp/env/%i
+ExecStart=/usr/local/bin/camilladsp --address 127.0.0.1 --port ${CDSP_PORT} ${CDSP_CONFIG}
+LimitRTPRIO=95
+LimitMEMLOCK=infinity
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

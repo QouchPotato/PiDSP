@@ -121,5 +121,8 @@ python3 -m venv .venv
 ```
 Runs in simulated-device dev preview on `http://127.0.0.1:8080/` (or port `80` when run as root; override with `PIDSP_PORT`).
 
+## Credits & Acknowledgements
+- **[CamillaDSP](https://github.com/HEnquist/camilladsp)** by **Henrik Enquist (`HEnquist`)** — the core real-time audio DSP engine powering PiDSP's parametric EQ, 7.1 HRIR convolution, bass-safe clip protection, upward compressor, and drift-synced resampling.
+
 ## License
 MIT — see [LICENSE](LICENSE).

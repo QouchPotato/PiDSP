@@ -11,7 +11,7 @@ PiDSP turns any **Debian-based SBC** (Raspberry Pi 4 / 5 / Zero 2 W, DietPi, Arm
   - `PiDSP Raw Mic` (2ch bypassed microphone)
 - **Multi-Chain Routing Tabs & Live SVG Patchbay**: Create, duplicate, edit, or bypass independent DSP chains per route, manage virtual USB cables, and track the USB gadget endpoint budget. Zero-loopback direct PipeWire routing — multiple chains targeting the same DAC mix automatically in 32-bit float.
 - **Interactive Visual PEQ Graph**: Exact RBJ/CamillaDSP biquad response curves for all 7 filter types (`Peaking`, `Lowshelf`, `Highshelf`, `Highpass`, `Lowpass`, `Bandpass`, `Notch`), draggable nodes, scroll-to-Q, double-click add/reset, headroom/clipping indicator, Auto Preamp, and AutoEQ / EqualizerAPO Import & Export.
-- **Physics-Based 7.1 HeSuVi HRIRs (4 Built-In)**:
+- **Physics-Based 7.1 HeSuVi HRIRs (4 Built-In — also [downloadable standalone](#download-standalone-71-hesuvi-hrirs))**:
   - `IMAX_Theater_7.1.wav` — steep-rake cinema hall (`RT60 ~0.55 s`)
   - `Atmos_Theater_7.1.wav` — reference theater with overhead height cues (`RT60 ~0.42 s`)
   - `eSports_7.1.wav` — dry control room (`RT60 ~0.11 s`) with sharp 360° directionality and **full-range flat** tonal balance (no bass cut)
@@ -84,6 +84,22 @@ Your SBC's USB-C / OTG port must expose a USB Device Controller under `/sys/clas
 4. To configure 7.1 virtual surround: open **Windows Sound Control Panel (`mmsys.cpl`) → `Surround Sound` → Configure → 7.1 Surround**.
 
 > **About ASIO:** ASIO is a Windows-only user-space API, so ASIO drivers do not run on Debian/Linux. For Windows DAWs that require ASIO, install **FlexASIO** (open-source) wrapping WASAPI Exclusive on the PiDSP endpoints.
+
+---
+
+## Download Standalone 7.1 HeSuVi HRIRs
+
+All four 14-channel **48 kHz / 24-bit** HeSuVi 7.1 HRIR `.wav` files work in PiDSP, HeSuVi, EqualizerAPO, CamillaDSP, and PipeWire `filter-chain`:
+
+| HRIR File | Profile | Length | Direct Download |
+| --- | --- | --- | --- |
+| `IMAX_Theater_7.1.wav` | Steep-rake cinema hall (`RT60 ~0.55 s`) | 400 ms | [Download WAV](https://raw.githubusercontent.com/QouchPotato/PiDSP/main/hrir/IMAX_Theater_7.1.wav) |
+| `Atmos_Theater_7.1.wav` | Reference theater + overhead cues (`RT60 ~0.42 s`) | 360 ms | [Download WAV](https://raw.githubusercontent.com/QouchPotato/PiDSP/main/hrir/Atmos_Theater_7.1.wav) |
+| `eSports_7.1.wav` | Dry 360° imaging, full-range flat (`RT60 ~0.11 s`) | 150 ms | [Download WAV](https://raw.githubusercontent.com/QouchPotato/PiDSP/main/hrir/eSports_7.1.wav) |
+| `Clean_Downmix_7.1.wav` | Zero-reverb timing & all-pass phase downmix | 10.7 ms | [Download WAV](https://raw.githubusercontent.com/QouchPotato/PiDSP/main/hrir/Clean_Downmix_7.1.wav) |
+
+- Browse folder: [`hrir/`](https://github.com/QouchPotato/PiDSP/tree/main/hrir)
+- Download all 4 as a single ZIP: [`PiDSP_HRIRs_7.1_v26.52.zip`](https://github.com/QouchPotato/PiDSP/releases/download/v26.52/PiDSP_HRIRs_7.1_v26.52.zip)
 
 ---
 
